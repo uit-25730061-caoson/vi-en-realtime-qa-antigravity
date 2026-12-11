@@ -44,6 +44,13 @@ def parse_args() -> argparse.Namespace:
         help="Global hotkey to push current question to Antigravity (default: ctrl+shift+q)",
     )
     parser.add_argument(
+        "--mode",
+        type=str,
+        choices=["defense", "quick", "deep"],
+        default="defense",
+        help="Answer depth mode: 'defense' (headline + deep explanation + follow-up), 'quick', or 'deep'",
+    )
+    parser.add_argument(
         "--no-focus",
         action="store_true",
         help="Only copy structured prompt to clipboard without focusing Antigravity window",
@@ -56,11 +63,11 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def run_simulation(slides_path: str | None) -> None:
+def run_simulation(slides_path: str | None, mode: str = "defense") -> None:
     """Dry-run demonstration of Slide Extraction -> Phonetic Correction -> Antigravity Payload."""
     deck: SlideDeckContext | None = extract_slide_context(slides_path) if slides_path else None
     corrector = PhoneticAICorrector(extra_terms=deck.hotwords if deck else None)
-    bridge = AntigravityBridge(deck_context=deck, auto_focus=False)
+    bridge = AntigravityBridge(deck_context=deck, auto_focus=False, answer_mode=mode)
 
     sample_raw = (
         "Thầy muốn hỏi là khi em dùng lô ra để phai tun mô hình chăn pho mơ "
@@ -89,7 +96,7 @@ def run_live(args: argparse.Namespace) -> None:
         print(f"[Slides] Loaded {len(deck.chunks)} chunks & {len(deck.hotwords)} AI hotwords from {Path(args.slides).name}")
 
     corrector = PhoneticAICorrector(extra_terms=deck.hotwords if deck else None)
-    bridge = AntigravityBridge(deck_context=deck, auto_focus=not args.no_focus)
+    bridge = AntigravityBridge(deck_context=deck, auto_focus=not args.no_focus, answer_mode=args.mode)
     stt = LocalWhisperEngine(
         model_size=args.model,
         device="cuda",
@@ -100,14 +107,18 @@ def run_live(args: argparse.Namespace) -> None:
 
     seg_queue: queue.Queue[AudioSegment] = queue.Queue()
 
-    def _on_send(question_text: str) -> None:
-        res = bridge.send(question_text)
+    def _on_send(question_text: str, selected_mode: str) -> None:
+        res = bridge.send(question_text, answer_mode=selected_mode)
         hud.set_status(
-            f"Sent ({res.dispatch_latency_ms} ms)",
+            f"Sent [{selected_mode}] ({res.dispatch_latency_ms} ms)",
             note=res.note,
         )
 
-    hud = GlanceableHUD(on_send_clicked=_on_send, hotkey_label=args.hotkey.upper())
+    hud = GlanceableHUD(
+        on_send_clicked=_on_send,
+        hotkey_label=args.hotkey.upper(),
+        default_mode=args.mode,
+    )
     listener = WasapiLoopbackListener(on_segment=lambda seg: seg_queue.put(seg))
 
     def _worker() -> None:
@@ -151,7 +162,7 @@ def run_live(args: argparse.Namespace) -> None:
 def main() -> None:
     args = parse_args()
     if args.simulate:
-        run_simulation(args.slides)
+        run_simulation(args.slides, mode=args.mode)
     else:
         run_live(args)
 

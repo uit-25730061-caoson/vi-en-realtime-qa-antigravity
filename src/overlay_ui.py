@@ -11,19 +11,21 @@ class GlanceableHUD:
 
     def __init__(
         self,
-        on_send_clicked: Callable[[str], None],
+        on_send_clicked: Callable[[str, str], None],
         on_clear_clicked: Callable[[], None] | None = None,
         hotkey_label: str = "Ctrl+Shift+Q",
+        default_mode: str = "defense",
     ) -> None:
         self.on_send_clicked = on_send_clicked
         self.on_clear_clicked = on_clear_clicked
+        self.mode_var: tk.StringVar | None = None
 
         self.root = tk.Tk()
         self.root.title("Vi-En Real-Time Q&A HUD")
         self.root.attributes("-topmost", True)
         self.root.attributes("-alpha", 0.92)
         self.root.configure(bg="#12141a")
-        self.root.geometry("620x210+350+24")
+        self.root.geometry("680x220+320+24")
 
         # Status bar
         top_bar = tk.Frame(self.root, bg="#1b1f29", padx=10, pady=6)
@@ -90,9 +92,24 @@ class GlanceableHUD:
             padx=10,
             pady=4,
             font=("Segoe UI", 9),
-        ).pack(side=tk.LEFT, padx=(8, 0))
+        ).pack(side=tk.LEFT, padx=(8, 12))
 
-        self.note_var = tk.StringVar(value="Tip: Share Window only in Teams (never Entire Screen)")
+        self.mode_var = tk.StringVar(value=default_mode)
+        for mode_val, label in (("defense", "Bảo vệ (2 tầng)"), ("deep", "Sâu"), ("quick", "Nhanh")):
+            tk.Radiobutton(
+                btn_bar,
+                text=label,
+                variable=self.mode_var,
+                value=mode_val,
+                bg="#1b1f29",
+                fg="#e2e8f0",
+                selectcolor="#0f172a",
+                activebackground="#1b1f29",
+                activeforeground="#ffffff",
+                font=("Segoe UI", 8),
+            ).pack(side=tk.LEFT, padx=2)
+
+        self.note_var = tk.StringVar(value="Share Window only in Teams")
         tk.Label(
             btn_bar,
             textvariable=self.note_var,
@@ -128,7 +145,8 @@ class GlanceableHUD:
     def _handle_send(self) -> None:
         q = self.get_current_text()
         if q:
-            self.on_send_clicked(q)
+            mode = self.mode_var.get() if self.mode_var else "defense"
+            self.on_send_clicked(q, mode)
 
     def _handle_clear(self) -> None:
         self.text_box.delete("1.0", tk.END)

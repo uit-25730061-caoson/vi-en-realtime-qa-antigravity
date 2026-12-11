@@ -32,16 +32,36 @@ class AntigravityBridge:
         auto_focus: bool = True,
         auto_submit: bool = True,
         max_bullets: int = 3,
+        answer_mode: str = "defense",
     ) -> None:
         self.deck_context = deck_context
         self.window_keywords = window_keywords
         self.auto_focus = auto_focus
         self.auto_submit = auto_submit
         self.max_bullets = max_bullets
+        self.answer_mode = answer_mode
 
-    def build_payload(self, cleaned_question: str, top_k_slides: int = 2) -> str:
-        """Build a concise, slide-grounded prompt enforcing glanceable 3-bullet micro-cues."""
-        lines = ["[LIVE Q&A - TRẢ LỜI SIÊU NGẮN ĐỂ NHÌN LƯỚT]"]
+    def build_payload(
+        self,
+        cleaned_question: str,
+        top_k_slides: int = 2,
+        answer_mode: str | None = None,
+    ) -> str:
+        """Build a slide-grounded prompt using progressive-disclosure formatting.
+
+        Supported modes:
+        - 'defense' (default): 2-tier layered answer (1-line headline + 2-3 technical explanations
+          with mechanisms/numbers + 1 anticipated follow-up cue).
+        - 'quick': 3 ultra-short bullets (<=18 words each) for rapid keyword recall.
+        - 'deep': Detailed academic explanation (Mechanism -> Trade-off -> Slide grounding).
+        """
+        mode = (answer_mode or self.answer_mode).lower()
+        header_map = {
+            "defense": "[LIVE Q&A - CHỐT Ý NHANH + GIẢI THÍCH SÂU ĐỂ BẢO VỆ VỚI THẦY]",
+            "quick": "[LIVE Q&A - TRẢ LỜI SIÊU NGẮN ĐỂ NHÌN LƯỚT]",
+            "deep": "[LIVE Q&A - GIẢI THÍCH HỌC THUẬT CHI TIẾT]",
+        }
+        lines = [header_map.get(mode, header_map["defense"])]
 
         if self.deck_context is not None:
             relevant = self.deck_context.retrieve_relevant(cleaned_question, top_k=top_k_slides)
@@ -56,18 +76,44 @@ class AntigravityBridge:
                 "Câu hỏi vừa nghe:",
                 f'"{cleaned_question.strip()}"',
                 "",
-                "Yêu cầu trả lời:",
-                f"- Tối đa {self.max_bullets} gạch đầu dòng, mỗi ý <= 18 từ.",
-                "- Đi thẳng vào ý chính + dẫn số liệu/công thức từ slide nếu có.",
-                "- Không chào hỏi, không giải thích dài dòng.",
+                "Yêu cầu định dạng trả lời (không chào hỏi, đi thẳng vào nội dung):",
             ]
         )
+
+        if mode == "quick":
+            lines.extend(
+                [
+                    f"- Tối đa {self.max_bullets} gạch đầu dòng, mỗi ý <= 18 từ.",
+                    "- Đi thẳng vào ý chính + dẫn số liệu/công thức từ slide nếu có.",
+                ]
+            )
+        elif mode == "deep":
+            lines.extend(
+                [
+                    "1. **Câu chốt trực diện** (1 câu trả lời thẳng vào câu hỏi).",
+                    "2. **Giải thích cơ chế & bản chất kỹ thuật** (trình bày rõ vì sao, có công thức/số liệu từ slide).",
+                    "3. **Trade-off & Hạn chế** (chỉ rõ điểm đánh đổi nếu thầy hỏi mở rộng).",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    "1. **Mở lời chốt ý (1 câu ngắn):** Để nhìn lướt 2 giây nói ngay, không bị khựng.",
+                    f"2. **Giải thích sâu ({self.max_bullets} ý):** Mỗi ý in đậm từ khóa chính + giải thích 1–2 câu rõ bản chất/cơ chế + dẫn số liệu/công thức từ slide nếu có.",
+                    "3. **Phòng thủ câu hỏi xoáy (1 dòng):** Dự đoán 1 ý thầy dễ hỏi tiếp và hướng trả lời nhanh.",
+                ]
+            )
         return "\n".join(lines)
 
-    def send(self, cleaned_question: str, dry_run: bool = False) -> BridgeDispatchResult:
+    def send(
+        self,
+        cleaned_question: str,
+        dry_run: bool = False,
+        answer_mode: str | None = None,
+    ) -> BridgeDispatchResult:
         """Copy formatted payload to clipboard and (optionally) focus Antigravity + paste + Enter."""
         t0 = time.perf_counter()
-        payload = self.build_payload(cleaned_question)
+        payload = self.build_payload(cleaned_question, answer_mode=answer_mode)
 
         copied = False
         try:

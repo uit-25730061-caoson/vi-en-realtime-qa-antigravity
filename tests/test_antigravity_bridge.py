@@ -4,7 +4,7 @@ from src.antigravity_bridge import AntigravityBridge
 from src.slide_extractor import SlideChunk, SlideDeckContext
 
 
-def test_build_payload_includes_slide_context_and_glanceable_constraints() -> None:
+def test_build_payload_includes_slide_context_and_layered_defense_mode() -> None:
     deck = SlideDeckContext(
         source_path="demo.pptx",
         chunks=[
@@ -16,9 +16,14 @@ def test_build_payload_includes_slide_context_and_glanceable_constraints() -> No
     bridge = AntigravityBridge(deck_context=deck, auto_focus=False)
     payload = bridge.build_payload("LoRA đạt F1-score bao nhiêu và tốn bao nhiêu VRAM?")
 
-    assert "[LIVE Q&A - TRẢ LỜI SIÊU NGẮN ĐỂ NHÌN LƯỚT]" in payload
+    assert "[LIVE Q&A - CHỐT Ý NHANH + GIẢI THÍCH SÂU ĐỂ BẢO VỆ VỚI THẦY]" in payload
     assert "Slide 1 (LoRA Results)" in payload
-    assert "Tối đa 3 gạch đầu dòng" in payload
+    assert "Mở lời chốt ý" in payload
+    assert "Giải thích sâu" in payload
+    assert "Phòng thủ câu hỏi xoáy" in payload
+
+    quick_payload = bridge.build_payload("LoRA đạt F1-score bao nhiêu?", answer_mode="quick")
+    assert "[LIVE Q&A - TRẢ LỜI SIÊU NGẮN ĐỂ NHÌN LƯỚT]" in quick_payload
 
 
 def test_dry_run_dispatch_does_not_focus_window() -> None:

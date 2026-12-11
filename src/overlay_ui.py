@@ -13,19 +13,22 @@ class GlanceableHUD:
         self,
         on_send_clicked: Callable[[str, str], None],
         on_clear_clicked: Callable[[], None] | None = None,
+        on_enroll_clicked: Callable[[], None] | None = None,
         hotkey_label: str = "Ctrl+Shift+Q",
         default_mode: str = "defense",
     ) -> None:
         self.on_send_clicked = on_send_clicked
         self.on_clear_clicked = on_clear_clicked
+        self.on_enroll_clicked = on_enroll_clicked
         self.mode_var: tk.StringVar | None = None
+        self.filter_panel_var: tk.BooleanVar | None = None
 
         self.root = tk.Tk()
         self.root.title("Vi-En Real-Time Q&A HUD")
         self.root.attributes("-topmost", True)
         self.root.attributes("-alpha", 0.92)
         self.root.configure(bg="#12141a")
-        self.root.geometry("680x220+320+24")
+        self.root.geometry("760x240+280+24")
 
         # Status bar
         top_bar = tk.Frame(self.root, bg="#1b1f29", padx=10, pady=6)
@@ -92,7 +95,34 @@ class GlanceableHUD:
             padx=10,
             pady=4,
             font=("Segoe UI", 9),
-        ).pack(side=tk.LEFT, padx=(8, 12))
+        ).pack(side=tk.LEFT, padx=(6, 6))
+
+        tk.Button(
+            btn_bar,
+            text="+ Lưu GV mới",
+            command=self._handle_enroll,
+            bg="#0f766e",
+            fg="#ffffff",
+            activebackground="#115e59",
+            activeforeground="#ffffff",
+            relief=tk.FLAT,
+            padx=10,
+            pady=4,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side=tk.LEFT, padx=(0, 8))
+
+        self.filter_panel_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(
+            btn_bar,
+            text="Chỉ lọc GV",
+            variable=self.filter_panel_var,
+            bg="#1b1f29",
+            fg="#fbbf24",
+            selectcolor="#0f172a",
+            activebackground="#1b1f29",
+            activeforeground="#fbbf24",
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side=tk.LEFT, padx=(0, 10))
 
         self.mode_var = tk.StringVar(value=default_mode)
         for mode_val, label in (("defense", "Bảo vệ (2 tầng)"), ("deep", "Sâu"), ("quick", "Nhanh")):
@@ -109,7 +139,7 @@ class GlanceableHUD:
                 font=("Segoe UI", 8),
             ).pack(side=tk.LEFT, padx=2)
 
-        self.note_var = tk.StringVar(value="Share Window only in Teams")
+        self.note_var = tk.StringVar(value="Hội đồng: 0 GV (Mở)")
         tk.Label(
             btn_bar,
             textvariable=self.note_var,
@@ -141,6 +171,13 @@ class GlanceableHUD:
                 self.note_var.set(note)
 
         self.root.after(0, _update)
+
+    def is_panel_filter_enabled(self) -> bool:
+        return bool(self.filter_panel_var and self.filter_panel_var.get())
+
+    def _handle_enroll(self) -> None:
+        if self.on_enroll_clicked:
+            self.on_enroll_clicked()
 
     def _handle_send(self) -> None:
         q = self.get_current_text()

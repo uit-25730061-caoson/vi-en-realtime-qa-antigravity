@@ -21,7 +21,7 @@ jobs:
       - name: Install lightweight test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest rapidfuzz numpy pyperclip python-pptx pymupdf
+          pip install pytest rapidfuzz numpy scipy pyperclip python-pptx pymupdf
 
       - name: Run unit tests
         run: pytest -v

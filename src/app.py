@@ -12,6 +12,7 @@ from src.antigravity_bridge import AntigravityBridge
 from src.audio_loopback import AudioSegment, WasapiLoopbackListener
 from src.phonetic_corrector import PhoneticAICorrector
 from src.slide_extractor import SlideDeckContext, extract_slide_context
+from src.speaker_bank import PanelSpeakerBank
 from src.stt_engine import LocalWhisperEngine
 
 
@@ -97,6 +98,7 @@ def run_live(args: argparse.Namespace) -> None:
 
     corrector = PhoneticAICorrector(extra_terms=deck.hotwords if deck else None)
     bridge = AntigravityBridge(deck_context=deck, auto_focus=not args.no_focus, answer_mode=args.mode)
+    speaker_bank = PanelSpeakerBank(similarity_threshold=0.80)
     stt = LocalWhisperEngine(
         model_size=args.model,
         device="cuda",
@@ -114,8 +116,19 @@ def run_live(args: argparse.Namespace) -> None:
             note=res.note,
         )
 
+    def _on_enroll() -> None:
+        profile = speaker_bank.enroll_last_speaker()
+        if profile is None:
+            hud.set_status("Chưa có đoạn giọng nói nào để lưu mẫu GV!")
+        else:
+            hud.set_status(
+                f"Đã lưu giọng {profile.label} vào Hội đồng!",
+                note=f"Hội đồng: {', '.join(speaker_bank.labels)}",
+            )
+
     hud = GlanceableHUD(
         on_send_clicked=_on_send,
+        on_enroll_clicked=_on_enroll,
         hotkey_label=args.hotkey.upper(),
         default_mode=args.mode,
     )
@@ -129,14 +142,22 @@ def run_live(args: argparse.Namespace) -> None:
 
         while True:
             seg = seg_queue.get()
+            spk = speaker_bank.identify(seg.audio_f32_16k)
+            if hud.is_panel_filter_enabled() and spk.panel_size > 0 and not spk.matched:
+                hud.set_status(
+                    f"Bỏ qua giọng [Khác] (score={spk.score}) — bấm '+ Lưu GV mới' nếu đây là GV mới",
+                )
+                continue
+
             stt_res = stt.transcribe(seg.audio_f32_16k)
             if not stt_res.text:
                 continue
             corr = corrector.correct(stt_res.text)
             total_ms = round((time.perf_counter() - seg.capture_end_ts) * 1000.0, 1)
+            prefix = f"[{spk.label}] " if spk.panel_size > 0 else ""
             hud.append_transcript(
-                corr.corrected_text,
-                f"STT: {stt_res.stt_latency_ms}ms | Fix: {corr.latency_ms}ms | Total: {total_ms}ms",
+                prefix + corr.corrected_text,
+                f"Spk: {spk.label} ({spk.score}) | STT: {stt_res.stt_latency_ms}ms | Total: {total_ms}ms",
             )
 
     threading.Thread(target=_worker, name="stt-worker", daemon=True).start()

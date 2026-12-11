@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Audio & local session logs (never commit raw meeting audio or transcripts)
+*.wav
+*.mp3
+*.m4a
+*.flac
+logs/
+recordings/
+session_logs/
+
+# Model weights & caches
+models/
+.cache/
+huggingface/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,86 @@
+[
+  {
+    "id": "Q01",
+    "topic": "LLM Fine-Tuning",
+    "noisy_asr": "Khi em dùng lô ra để phai tun mô hình chăn pho mơ thì ép một sco tăng nhưng có bị ô vơ phít tinh không?",
+    "ground_truth": "Khi em dùng LoRA để fine-tune mô hình Transformer thì F1-score tăng nhưng có bị overfitting không?",
+    "ai_terms": ["LoRA", "fine-tune", "Transformer", "F1-score", "overfitting"]
+  },
+  {
+    "id": "Q02",
+    "topic": "RAG & Hallucination",
+    "noisy_asr": "Tại sao khi ghép rắc với véc tơ đê ta bây thì mô hình eo eo em vẫn còn bị ha lu xi nây sần?",
+    "ground_truth": "Tại sao khi ghép RAG với vector database thì mô hình LLM vẫn còn bị hallucination?",
+    "ai_terms": ["RAG", "vector database", "LLM", "hallucination"]
+  },
+  {
+    "id": "Q03",
+    "topic": "Optimization",
+    "noisy_asr": "Trong quá trình bách pro pa gây sần em chọn lót phân sần là cờ rót en trô pi hay dùng a đam w?",
+    "ground_truth": "Trong quá trình backpropagation em chọn loss function là cross-entropy hay dùng AdamW?",
+    "ai_terms": ["backpropagation", "loss function", "cross-entropy", "AdamW"]
+  },
+  {
+    "id": "Q04",
+    "topic": "Inference Efficiency",
+    "noisy_asr": "Khi bật cây vi két và phờ lát ờ ten sần cùng quăn tai dây sần in tám thì vi ram giảm bao nhiêu?",
+    "ground_truth": "Khi bật KV-Cache và FlashAttention cùng quantization INT8 thì VRAM giảm bao nhiêu?",
+    "ai_terms": ["KV-Cache", "FlashAttention", "quantization", "INT8", "VRAM"]
+  },
+  {
+    "id": "Q05",
+    "topic": "Regularization",
+    "noisy_asr": "Em có thử tăng đờ róp ao hoặc thay bát nom bằng lây ơ nom để giảm ô vơ phít tinh chưa?",
+    "ground_truth": "Em có thử tăng dropout hoặc thay BatchNorm bằng LayerNorm để giảm overfitting chưa?",
+    "ai_terms": ["dropout", "BatchNorm", "LayerNorm", "overfitting"]
+  },
+  {
+    "id": "Q06",
+    "topic": "Alignment",
+    "noisy_asr": "Sự khác biệt giữa rờ lờ hát ép và đi pi ô khi huấn luyện eo eo em là gì?",
+    "ground_truth": "Sự khác biệt giữa RLHF và DPO khi huấn luyện LLM là gì?",
+    "ai_terms": ["RLHF", "DPO", "LLM"]
+  },
+  {
+    "id": "Q07",
+    "topic": "Evaluation Metrics",
+    "noisy_asr": "Vì sao bài toán này em đo prì si dần và ri con thay vì chỉ nhìn vào a cu ra si?",
+    "ground_truth": "Vì sao bài toán này em đo precision và recall thay vì chỉ nhìn vào accuracy?",
+    "ai_terms": ["precision", "recall", "accuracy"]
+  },
+  {
+    "id": "Q08",
+    "topic": "Deep Learning Architectures",
+    "noisy_asr": "So với si en en và eo ét ti em thì cơ chế séo ờ ten sần có nhược điểm gì về độ phức tạp?",
+    "ground_truth": "So với CNN và LSTM thì cơ chế Self-Attention có nhược điểm gì về độ phức tạp?",
+    "ai_terms": ["CNN", "LSTM", "Self-Attention"]
+  },
+  {
+    "id": "Q09",
+    "topic": "Prompting",
+    "noisy_asr": "Em so sánh kết quả dê rô sót với phiu sót và chen ọp thót như thế nào?",
+    "ground_truth": "Em so sánh kết quả zero-shot với few-shot và Chain-of-Thought như thế nào?",
+    "ai_terms": ["zero-shot", "few-shot", "Chain-of-Thought"]
+  },
+  {
+    "id": "Q10",
+    "topic": "Training Setup",
+    "noisy_asr": "Em chọn lơ ninh rết và bát sai sau bao nhiêu i póc thì dùng cờ rót va li đây sần?",
+    "ground_truth": "Em chọn learning rate và batch size sau bao nhiêu epoch thì dùng cross-validation?",
+    "ai_terms": ["learning rate", "batch size", "epoch", "cross-validation"]
+  },
+  {
+    "id": "Q11",
+    "topic": "Quantized Fine-Tuning",
+    "noisy_asr": "Dùng cu lô ra trên card 8gb vi ram thì độ chính xác có thua phai tun ning toàn bộ không?",
+    "ground_truth": "Dùng QLoRA trên card 8gb VRAM thì độ chính xác có thua fine-tuning toàn bộ không?",
+    "ai_terms": ["QLoRA", "VRAM", "fine-tuning"]
+  },
+  {
+    "id": "Q12",
+    "topic": "NLP Generation Metrics",
+    "noisy_asr": "Ngoài bờ lu và ru giơ thì em có tính pơ plếch xi ti của bộ em bét đinh không?",
+    "ground_truth": "Ngoài BLEU và ROUGE thì em có tính perplexity của bộ embedding không?",
+    "ai_terms": ["BLEU", "ROUGE", "perplexity", "embedding"]
+  }
+]

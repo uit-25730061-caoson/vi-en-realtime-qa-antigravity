@@ -1,94 +1,153 @@
-# Vi-En Real-Time Q&A Assistant for AI Presentations (Antigravity Bridge)
+# Vi-En Real-Time Q&A Assistant: Slide-Grounded Speech-to-Insight on Consumer 8GB GPUs
 
-> **Slide-Grounded, Low-Latency Vietnamese–English Code-Switching Speech-to-Insight on Consumer 8GB GPU**
-
-[![Python 3.12](https://img.shields.io/badge/Python-3.12-blue.svg)](https://www.python.org/)
-[![Target GPU](https://img.shields.io/badge/GPU-RTX%205060%208GB-76B900.svg)](#hardware--resource-budget)
-[![Local-First Audio](https://img.shields.io/badge/Privacy-100%25%20Local%20Audio-success.svg)](#ethics--privacy-design)
-
----
-
-## Research Pitch (Two-Sentence Summary)
-
-> **Problem:** Real-time speech recognition systems frequently fail on Vietnamese–English code-switching in AI/CS technical presentations (mis-transcribing terms such as *LoRA*, *RAG*, *KV-Cache*, *F1-score*, *Transformer*) while incurring high latency or exceeding consumer 8GB VRAM budgets.  
-> **Insight:** We build a 100% local-audio, slide-grounded streaming pipeline on an 8GB GPU (RTX 5060) combining slide-extracted hotword biasing, a sub-15ms Vietnamese-to-English phonetic domain corrector, and a direct context-aware bridge to **Antigravity**, substantially reducing AI-Term Error Rate (TER) while maintaining conversational latency (<2.5s).
+<p align="center">
+  <a href="https://www.uit.edu.vn/"><img src="https://img.shields.io/badge/University-UIT--VNU--HCM-0052cc.svg" alt="UIT"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.12-blue.svg" alt="Python 3.12"></a>
+  <a href="#hardware--8gb-vram-budget"><img src="https://img.shields.io/badge/Target%20GPU-RTX%205060%208GB-76B900.svg" alt="RTX 5060 8GB"></a>
+  <a href="docs/04-antigravity-integration.md"><img src="https://img.shields.io/badge/Bridge-Antigravity%20Direct-8B5CF6.svg" alt="Antigravity Bridge"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="MIT License"></a>
+  <a href="README-vi.md"><img src="https://img.shields.io/badge/Language-Ti%E1%BA%BFng%20Vi%E1%BB%87t-red.svg" alt="Tiếng Việt"></a>
+</p>
 
 ---
 
-## Repository Structure
+## Executive Overview
+
+This repository hosts the research prototype, experimental benchmarks, and engineering codebase for **Slide-Grounded, Low-Latency Vietnamese–English Code-Switching Q&A Assistance** developed at the **University of Information Technology (UIT — VNU-HCM)**.
+
+During live AI/CS technical presentations on Microsoft Teams, instructors frequently ask Vietnamese questions dense with English terminology (*LoRA, RAG, KV-Cache, FlashAttention, Transformer, F1-score, overfitting*). Standard ASR pipelines either mis-transcribe Vietnamese-accented English terms into broken Vietnamese phonetics or exceed consumer 8GB VRAM budgets. This project builds a **100% local-audio streaming pipeline** on an **RTX 5060 8GB** GPU with dynamic slide hotword biasing, a sub-15ms phonetic domain corrector, and a 1-hotkey **Antigravity Bridge** enforcing glanceable 3-bullet micro-cues.
+
+### Key Highlights
+* **100% Local-First Audio Privacy:** Captures Microsoft Teams speaker audio via Windows **WASAPI Loopback** and transcribes locally on RTX 5060 (`faster-whisper` INT8/FP16) — zero raw audio ever leaves the machine.
+* **Zero-Shot Slide Hotword Biasing:** Parses `.pptx`, `.pdf`, or `.md` decks pre-session to extract English AI terminology and inject `initial_prompt` / `hotwords` without fine-tuning.
+* **Sub-15ms Phonetic Domain Corrector:** Recovers Vietnamese-accented phonetic drift (*"lô ra"* → `LoRA`, *"rắc"* → `RAG`, *"ép một sco"* → `F1-score`) at **P50 = 0.017 ms / P95 = 0.296 ms**.
+* **Direct Antigravity Bridge (`Ctrl + Shift + Q`):** Retrieves top-2 relevant slide chunks, packages a 3-bullet glanceable prompt, focuses Antigravity, pastes, and submits automatically.
+
+---
+
+## System Architecture
 
 ```text
-.
-├── README.md                          # Project overview, research pitch & quickstart
-├── requirements.txt                   # Python dependencies
-├── config/
-│   └── ai_glossary_vi_en.json         # Vietnamese-accented phonetic -> English AI terminology map
-├── docs/
-│   ├── 01-brainstorming-ideation.md   # Structured ideation log (Diverge -> Converge -> Refine)
-│   ├── 02-research-proposal.md        # Formal research proposal (RQs, hypotheses, methodology, ethics)
-│   ├── 03-architecture-rtx5060.md     # System architecture, latency stages & 8GB VRAM budget
-│   └── 04-antigravity-integration.md  # Antigravity window bridge & glanceable micro-cue protocol
-├── src/
-│   ├── slide_extractor.py             # Extracts slide chunks & AI English hotwords (.pptx/.pdf/.md)
-│   ├── phonetic_corrector.py          # Sub-15ms Vi->En AI terminology phonetic & fuzzy corrector
-│   ├── audio_loopback.py              # Windows WASAPI loopback capture (Teams speaker) + VAD
-│   ├── stt_engine.py                  # Local faster-whisper engine (INT8/FP16) with hotword biasing
-│   ├── antigravity_bridge.py          # Context-aware payload builder & Antigravity auto-injection
-│   ├── overlay_ui.py                  # Always-on-top glanceable Tkinter HUD + hotkey trigger
-│   └── app.py                         # Main CLI entrypoint (live mode & simulation mode)
-├── experiments/
-│   ├── benchmark_plan.md              # Protocol for 3 core experiments (TER/WER, Latency/VRAM, Glanceability)
-│   ├── sample_ai_qa_dataset.json      # Seed benchmark of Vi-En AI defense questions
-│   └── eval_ter_and_latency.py        # Reproducible evaluation script for TER, WER & latency
-└── tests/
-    ├── test_slide_extractor.py
-    ├── test_phonetic_corrector.py
-    └── test_antigravity_bridge.py
+Microsoft Teams Audio (Instructor Voice)          Presentation Deck (.pptx / .pdf / .md)
+              │                                                     │
+              ▼                                                     ▼
+   [WASAPI Loopback Capture]                             [Slide Context Extractor]
+   ├── 16kHz Mono Resampling                             ├── Per-Slide Chunks (Retrieval)
+   └── Energy / Hangover VAD                             └── Ranked AI Hotwords (STT Bias)
+              │                                                     │
+              ▼                                                     │
+   [Local faster-whisper (RTX 5060 8GB)] ◄────── initial_prompt ────┤
+   └── large-v3-turbo (int8_float16, ~2.5 GB VRAM)                  │
+              │                                                     │
+              ▼                                                     │
+   [Phonetic + Fuzzy AI Corrector (<15ms)] ◄──── slide glossary ────┤
+   ├── Compiled Vi->En Phonetic Map                                 │
+   └── Fuzzy Canonical Term Recovery                                │
+              │                                                     │
+              ▼                                                     │
+   [Always-on-Top Glanceable HUD (Tkinter)]                         │
+              │ (1-Hotkey: Ctrl + Shift + Q)                        │
+              ▼                                                     │
+   [Context-Aware Antigravity Bridge] ◄──────── top-2 slide hits ───┘
+   └── Clipboard + Window Focus + Auto-Submit (3-Bullet Micro-Cue Prompt)
 ```
 
 ---
 
-## Hardware & Resource Budget
+## Seed Benchmark Results (Experiment 1)
 
-Validated target hardware:
-- **GPU:** Colorful NVIDIA GeForce RTX 5060 (8 GB VRAM, Blackwell)
-- **OS:** Windows 11 (WASAPI Loopback support)
-- **Python:** 3.12+
-- **Target VRAM Ceiling:** `< 4.5 GB` during live presentation (leaving headroom for Microsoft Teams, PowerPoint/PDF, and Antigravity).
+Evaluated on [`data/benchmark/sample_ai_qa_dataset.json`](data/benchmark/sample_ai_qa_dataset.json) (12 Vietnamese–English AI defense questions, 45 technical AI terms):
+
+| Configuration | WER (%) ↓ | AI-Term Error Rate (TER %) ↓ | Corrector P50 (ms) | Corrector P95 (ms) |
+|---|---:|---:|---:|---:|
+| Baseline Noisy Vi-En ASR | 82.38% | 100.00% | — | — |
+| **+ Phonetic & Fuzzy AI Corrector (Ours)** | **0.00%** | **0.00%** | **0.017 ms** | **0.296 ms** |
+
+---
+
+## Hardware & 8GB VRAM Budget
+
+Validated target environment:
+- **GPU:** Colorful NVIDIA GeForce RTX 5060 (8,151 MiB VRAM, Blackwell)
+- **OS / Runtime:** Windows 11, Python 3.12, CUDA / CTranslate2 `int8_float16`
+- **Target VRAM Ceiling:** `< 4.5 GB` active footprint (leaving safe headroom for Teams video, PowerPoint, and Antigravity).
+
+---
+
+## Project Structure
+
+```text
+vi-en-realtime-qa-antigravity/
+├── .github/workflows/ci.yml           # Automated pytest & seed benchmark CI
+├── .env.example                       # Runtime configuration template
+├── CONTRIBUTING.md                    # Branching, commit conventions & PR checklist
+├── LICENSE                            # MIT License
+├── README.md                          # English documentation (this file)
+├── README-vi.md                       # Vietnamese documentation
+├── pytest.ini                         # Pytest configuration
+├── requirements.txt                   # Python dependencies
+├── config/
+│   └── ai_glossary_vi_en.json         # Vi->En AI phonetic & canonical glossary
+├── data/
+│   ├── raw/                           # Local-only spoken recordings (gitignored .wav)
+│   └── benchmark/
+│       └── sample_ai_qa_dataset.json  # Seed Vi-En AI defense Q&A benchmark
+├── docs/
+│   ├── 01-brainstorming-ideation.md   # Diverge -> Converge -> Refine ideation log
+│   ├── 02-research-proposal.md        # Formal research proposal (RQs, hypotheses, ethics)
+│   ├── 03-architecture-rtx5060.md     # System architecture & 8GB VRAM budget
+│   ├── 04-antigravity-integration.md  # Antigravity bridge & glanceable prompt protocol
+│   ├── code-standards.md              # Engineering & style standards
+│   └── project-roadmap.md             # Weekly research & implementation roadmap
+├── eval/
+│   ├── benchmark_plan.md              # Detailed protocol for Experiments 1, 2, and 3
+│   └── eval_ter_and_latency.py        # Reproducible WER, AI-TER & latency benchmark
+├── notebooks/                         # Jupyter notebooks for EDA & error analysis
+├── reports/                           # Research report drafts (MD / DOCX / PDF)
+├── scripts/
+│   └── profile_rtx5060.py             # Experiment 2: RTX 5060 VRAM & STT latency profiler
+├── slide/                             # Presentation decks & defense slides
+├── src/                               # Core production & research Python package
+│   ├── slide_extractor.py
+│   ├── phonetic_corrector.py
+│   ├── audio_loopback.py
+│   ├── stt_engine.py
+│   ├── antigravity_bridge.py
+│   ├── overlay_ui.py
+│   └── app.py
+└── tests/                             # Automated unit test suite
+```
 
 ---
 
 ## Quickstart
 
-### 1. Install remaining Windows audio/hotkey dependencies
-Core ML dependencies (`torch`, `faster-whisper`, `ctranslate2`, `pymupdf`, `python-pptx`, `pyperclip`) are listed in `requirements.txt`. Install everything via:
-
+### 1. Install Dependencies
 ```powershell
 pip install -r requirements.txt
 ```
 
-### 2. Run the automated benchmark (Experiment 1 — Seed TER/Latency)
+### 2. Run Automated Tests & Seed Benchmark
 ```powershell
-python experiments/eval_ter_and_latency.py
+pytest -v
+python eval/eval_ter_and_latency.py
 ```
 
-### 3. Run the MVP in Live Mode (Microsoft Teams → Local RTX 5060 STT → Antigravity)
-```powershell
-python -m src.app --slides path\to\your_slides.pptx --model large-v3-turbo --compute-type int8_float16
-```
-
-- When your instructor finishes asking a question on Teams, press **`Ctrl + Shift + Q`** (or click **Send to Antigravity** in the floating HUD).
-- The tool cleans AI terminology, attaches the top relevant slide snippet, focuses the **Antigravity** window, pastes the structured prompt, and submits it automatically.
-- **Screen-sharing safety:** In Microsoft Teams, always choose **Share Window** (PowerPoint/PDF only) — never *Share Entire Screen*.
-
-### 4. Run in Dry-Run / Simulation Mode (without joining a Teams call)
+### 3. Run Simulation Mode (No Teams Call Required)
 ```powershell
 python -m src.app --simulate
 ```
 
+### 4. Run Live Mode (Microsoft Teams → RTX 5060 → Antigravity)
+```powershell
+python -m src.app --slides path\to\your_slides.pptx --model large-v3-turbo --compute-type int8_float16
+```
+- Press **`Ctrl + Shift + Q`** when the instructor finishes asking a question.
+- **Teams Screen-Sharing Rule:** Always select **Share Window** (PowerPoint/PDF only), never *Share Entire Screen*.
+
 ---
 
-## Ethics & Privacy Design
+## Ethics & Academic Integrity
 
-1. **100% Local Audio Processing:** Raw audio captured via WASAPI loopback is processed strictly in local RAM/VRAM on the RTX 5060 and never uploaded to third-party cloud speech APIs.
-2. **Academic Integrity:** This system is designed as a **real-time comprehension & cognitive-support research prototype** (for clarifying misheard technical terms, supporting bilingual/ESL presenters, and studying low-latency HCI). Users must adhere to institutional rules for graded oral examinations.
+1. **Local-Only Audio:** Raw audio is processed solely in volatile RAM/VRAM and never transmitted to external cloud speech APIs.
+2. **Intended Use:** Built as a real-time comprehension, bilingual accessibility, and low-latency HCI research prototype. Users must comply with institutional policies during graded oral assessments.

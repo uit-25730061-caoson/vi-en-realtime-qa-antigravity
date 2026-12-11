@@ -45,5 +45,5 @@ All 10 candidates were evaluated against 5 filters: **Explain-It Test**, **Probl
 - [x] **Two-sentence pitch:** Clear, jargon-bounded, measurable.
 - [x] **Core tension resolved:** Real-time conversational latency (`<2.5s`) + strict `8GB` consumer VRAM vs. high Vietnamese–English AI terminology accuracy.
 - [x] **Abstraction level:** Applied Systems + Speech/NLP Engineering (instantiated on Vi–En AI Q&A, generalizable to any bilingual technical domain).
-- [x] **3 concrete experiments specified:** See [`experiments/benchmark_plan.md`](../experiments/benchmark_plan.md).
+- [x] **3 concrete experiments specified:** See [`eval/benchmark_plan.md`](../eval/benchmark_plan.md).
 - [x] **Strongest objection anticipated:** *"Isn't a phonetic dictionary brittle compared to fine-tuning Whisper?"* → Rebuttal: Fine-tuning requires hundreds of hours of labeled Vi–En AI audio and still fails on *unseen* project-specific acronyms; dynamic slide extraction + phonetic normalization is zero-shot, adapts in <1 second to any new slide deck, and serves as a strong simple baseline (Simplicity Test).

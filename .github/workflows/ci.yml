@@ -1,0 +1,30 @@
+name: Research CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lightweight test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest rapidfuzz numpy pyperclip python-pptx pymupdf
+
+      - name: Run unit tests
+        run: pytest -v
+
+      - name: Run Experiment 1 seed benchmark (TER & Latency)
+        run: python eval/eval_ter_and_latency.py

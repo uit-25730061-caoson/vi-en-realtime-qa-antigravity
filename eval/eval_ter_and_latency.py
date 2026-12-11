@@ -48,7 +48,7 @@ def compute_ter(hypothesis: str, ai_terms: list[str]) -> tuple[int, int]:
 
 
 def main() -> None:
-    dataset_path = Path(__file__).resolve().parent / "sample_ai_qa_dataset.json"
+    dataset_path = ROOT / "data" / "benchmark" / "sample_ai_qa_dataset.json"
     samples = json.loads(dataset_path.read_text(encoding="utf-8"))
     corrector = PhoneticAICorrector()
 

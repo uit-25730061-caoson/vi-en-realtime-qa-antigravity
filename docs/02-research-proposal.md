@@ -61,7 +61,7 @@ Existing real-time transcription and meeting assistants suffer from three couple
 
 ## 5. Evaluation Plan (Summary)
 
-Full protocol in [`experiments/benchmark_plan.md`](../experiments/benchmark_plan.md):
+Full protocol in [`eval/benchmark_plan.md`](../eval/benchmark_plan.md):
 1. **Experiment 1 (NLP/ASR Ablation):** WER & AI-Term Error Rate (TER) on a Vietnamese–English AI Q&A dataset across 4 configurations (Baseline, +Hotwords, +Phonetic Corrector, Full).
 2. **Experiment 2 (Systems Profiling):** 5-stage latency breakdown (P50/P95) and peak VRAM/GPU utilization on RTX 5060 8GB.
 3. **Experiment 3 (HCI & Grounding Evaluation):** Blind rubric comparison of Antigravity responses (Raw Question vs. Slide-Grounded Micro-Cue Prompt).

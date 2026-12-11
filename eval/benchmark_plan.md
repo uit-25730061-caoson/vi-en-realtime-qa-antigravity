@@ -7,7 +7,7 @@ This document specifies the 3 core experiments designed to validate our hypothes
 ## Experiment 1: AI-Term Error Rate (TER) & WER Ablation (RQ1 / H1)
 
 - **Dataset:**
-  - *Seed benchmark (included):* `experiments/sample_ai_qa_dataset.json` (12 realistic Vietnamese–English AI defense questions simulating common ASR phonetic drift).
+  - *Seed benchmark (included):* `data/benchmark/sample_ai_qa_dataset.json` (12 realistic Vietnamese–English AI defense questions simulating common ASR phonetic drift).
   - *Full study target (2-week pilot):* 60–100 recorded spoken Vietnamese–English AI questions (recorded from UIT ML/DL/NLP seminar presentations, 16kHz mono `.wav`, local-only).
 - **Ablation Configurations:**
   1. **C0 (Baseline):** `faster-whisper-large-v3-turbo` (`int8_float16`), no `initial_prompt`, no post-correction.
@@ -20,7 +20,7 @@ This document specifies the 3 core experiments designed to validate our hypothes
   - **Corrector Overhead (ms):** P50 / P95 CPU runtime of `PhoneticAICorrector`.
 - **Run Seed Evaluation:**
   ```powershell
-  python experiments/eval_ter_and_latency.py
+  python eval/eval_ter_and_latency.py
   ```
 
 ---

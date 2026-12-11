@@ -2,10 +2,36 @@
 
 from __future__ import annotations
 
+import os
+import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
+
+
+def _register_windows_cuda_dlls() -> None:
+    """Register pip-installed nvidia-cublas-cu12 / nvidia-cudnn-cu12 DLL directories on Windows."""
+    if sys.platform != "win32":
+        return
+    try:
+        import site
+
+        candidates: list[Path] = []
+        for sp in site.getsitepackages():
+            nvidia_root = Path(sp) / "nvidia"
+            if nvidia_root.is_dir():
+                for sub in ("cublas", "cudnn", "cuda_nvrtc", "cuda_runtime"):
+                    bin_dir = nvidia_root / sub / "bin"
+                    if bin_dir.is_dir():
+                        candidates.append(bin_dir)
+        for dll_dir in candidates:
+            os.add_dll_directory(str(dll_dir))
+            if str(dll_dir) not in os.environ.get("PATH", ""):
+                os.environ["PATH"] = str(dll_dir) + os.pathsep + os.environ.get("PATH", "")
+    except Exception:
+        pass
 
 
 @dataclass
@@ -39,10 +65,15 @@ class LocalWhisperEngine:
         self.hotwords_str = " ".join(hotwords[:35]) if hotwords else None
         self._model = None
 
-    def load(self) -> None:
-        """Lazily load faster-whisper onto RTX 5060 (falls back to CPU int8 if CUDA unavailable)."""
+    def load(self, warmup: bool = True) -> None:
+        """Lazily load faster-whisper onto RTX 5060 (falls back to CPU int8 if CUDA unavailable).
+
+        Runs a short warmup forward pass by default to trigger CUDA/cuDNN JIT compilation
+        at startup rather than on the first live Q&A utterance (avoids ~22s cold-start on Blackwell).
+        """
         if self._model is not None:
             return
+        _register_windows_cuda_dlls()
         from faster_whisper import WhisperModel
 
         try:
@@ -63,7 +94,11 @@ class LocalWhisperEngine:
             else:
                 raise
 
-    def transcribe(self, audio_f32_16k: np.ndarray) -> TranscriptionResult:
+        if warmup and self.device == "cuda":
+            dummy = np.zeros(16000, dtype=np.float32)
+            list(self._model.transcribe(dummy, language=self.language, beam_size=1, vad_filter=False)[0])
+
+    def transcribe(self, audio_f32_16k: np.ndarray, vad_filter: bool = True) -> TranscriptionResult:
         """Transcribe a 16kHz float32 numpy utterance with hotword biasing."""
         if self._model is None:
             self.load()
@@ -72,7 +107,7 @@ class LocalWhisperEngine:
         kwargs: dict = {
             "language": self.language,
             "beam_size": self.beam_size,
-            "vad_filter": True,
+            "vad_filter": vad_filter,
             "condition_on_previous_text": False,
         }
         if self.initial_prompt:

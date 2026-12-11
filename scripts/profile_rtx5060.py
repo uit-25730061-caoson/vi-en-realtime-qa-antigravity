@@ -51,13 +51,14 @@ def main() -> None:
     load_sec = time.perf_counter() - t0
     vram_loaded = query_vram_mib()
 
-    # Synthetic 16kHz low-amplitude signal to benchmark pure forward-pass latency
-    audio = (np.random.randn(int(16000 * args.duration)) * 0.005).astype(np.float32)
+    # Synthetic 16kHz harmonic signal to force full Whisper encoder+decoder pass
+    t = np.linspace(0.0, args.duration, int(16000 * args.duration), dtype=np.float32)
+    audio = (0.15 * np.sin(2.0 * np.pi * 220.0 * t) + 0.05 * np.random.randn(len(t))).astype(np.float32)
 
     latencies_ms: list[float] = []
     peak_vram = vram_loaded or 0
     for i in range(args.runs):
-        res = engine.transcribe(audio)
+        res = engine.transcribe(audio, vad_filter=False)
         latencies_ms.append(res.stt_latency_ms)
         cur_vram = query_vram_mib() or 0
         peak_vram = max(peak_vram, cur_vram)

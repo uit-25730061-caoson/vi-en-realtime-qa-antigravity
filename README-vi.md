@@ -25,14 +25,24 @@ Trong các buổi thuyết trình/vấn đáp môn Trí tuệ nhân tạo trên 
 
 ---
 
-## Kết quả Benchmark khởi tạo (Thực nghiệm 1)
+## Kết quả Thực nghiệm đã đo trên máy thật
 
-Đánh giá trên bộ dữ liệu hạt giống [`data/benchmark/sample_ai_qa_dataset.json`](data/benchmark/sample_ai_qa_dataset.json) (12 câu hỏi vấn đáp AI Việt–Anh, 45 thuật ngữ chuyên ngành):
+### Thực nghiệm 1 — Hiệu chỉnh thuật ngữ AI Việt–Anh (Seed Benchmark)
+Đánh giá trên [`data/benchmark/sample_ai_qa_dataset.json`](data/benchmark/sample_ai_qa_dataset.json) (12 câu hỏi vấn đáp AI Việt–Anh, 45 thuật ngữ chuyên ngành):
 
 | Cấu hình | WER (%) ↓ | Tỷ lệ lỗi thuật ngữ AI (TER %) ↓ | Độ trễ P50 (ms) | Độ trễ P95 (ms) |
 |---|---:|---:|---:|---:|
 | Baseline ASR Việt–Anh bị nhiễu phiên âm | 82.38% | 100.00% | — | — |
-| **+ Bộ hiệu chỉnh ngữ âm & Fuzzy AI (Đề xuất)** | **0.00%** | **0.00%** | **0.017 ms** | **0.296 ms** |
+| **+ Bộ hiệu chỉnh ngữ âm & Fuzzy AI (Đề xuất)** | **0.00%** | **0.00%** | **0.026 ms** | **0.082 ms** |
+
+### Thực nghiệm 2 — Đo thực tế VRAM & Độ trễ trên RTX 5060 8GB (`large-v3-turbo`, `int8_float16`)
+Đo bằng [`scripts/profile_rtx5060.py`](scripts/profile_rtx5060.py) với đoạn audio 6.0 giây giải mã đầy đủ (chi tiết tại [`reports/exp2_rtx5060_profile.md`](reports/exp2_rtx5060_profile.md)):
+
+| Chỉ số | Kết quả thực đo trên RTX 5060 8GB | Ngưỡng mục tiêu |
+|---|---:|---:|
+| Mức tăng VRAM của model STT | **+1,195 MiB (~1.17 GB)** | `< 3.0 GB` |
+| Đỉnh tổng VRAM toàn hệ thống | **2,550 / 8,151 MiB (31.3%)** | `< 4,500 MiB` |
+| Độ trễ giải mã đầy đủ sau warmup (6s audio) | **221 – 304 ms (P50: 253.8 ms)** | `< 1,200 ms` |
 
 ---
 

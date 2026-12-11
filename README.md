@@ -54,14 +54,24 @@ Microsoft Teams Audio (Instructor Voice)          Presentation Deck (.pptx / .pd
 
 ---
 
-## Seed Benchmark Results (Experiment 1)
+## Seed Benchmark & Hardware Profiling Results
 
+### Experiment 1 — Vi-En AI Terminology Correction (Seed Benchmark)
 Evaluated on [`data/benchmark/sample_ai_qa_dataset.json`](data/benchmark/sample_ai_qa_dataset.json) (12 Vietnamese–English AI defense questions, 45 technical AI terms):
 
 | Configuration | WER (%) ↓ | AI-Term Error Rate (TER %) ↓ | Corrector P50 (ms) | Corrector P95 (ms) |
 |---|---:|---:|---:|---:|
 | Baseline Noisy Vi-En ASR | 82.38% | 100.00% | — | — |
-| **+ Phonetic & Fuzzy AI Corrector (Ours)** | **0.00%** | **0.00%** | **0.017 ms** | **0.296 ms** |
+| **+ Phonetic & Fuzzy AI Corrector (Ours)** | **0.00%** | **0.00%** | **0.026 ms** | **0.082 ms** |
+
+### Experiment 2 — Real Measured RTX 5060 8GB Footprint (`large-v3-turbo`, `int8_float16`)
+Measured via [`scripts/profile_rtx5060.py`](scripts/profile_rtx5060.py) on 6.0-second full-decode audio (see [`reports/exp2_rtx5060_profile.md`](reports/exp2_rtx5060_profile.md)):
+
+| Metric | Measured on RTX 5060 8GB | Target Ceiling |
+|---|---:|---:|
+| Net Model VRAM Delta | **+1,195 MiB (~1.17 GB)** | `< 3.0 GB` |
+| Peak System VRAM (Windows + Model) | **2,550 MiB / 8,151 MiB (31.3%)** | `< 4,500 MiB` |
+| Warm Full-Decode Latency (6s audio) | **221 – 304 ms (P50: 253.8 ms)** | `< 1,200 ms` |
 
 ---
 

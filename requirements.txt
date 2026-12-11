@@ -1,6 +1,8 @@
 # Core ML & Local STT (RTX 5060 8GB)
 faster-whisper>=1.1.0
 ctranslate2>=4.5.0
+nvidia-cublas-cu12
+nvidia-cudnn-cu12
 numpy>=1.26.0
 
 # Slide / Document Extraction

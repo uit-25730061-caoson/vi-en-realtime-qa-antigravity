@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vi-En Real-Time Q&A — Antigravity Bridge</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --panel: #131927;
+      --panel-2: #1a2235;
+      --border: #26314a;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --teal: #14b8a6;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top right, #162038 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 18px 22px;
+      line-height: 1.45;
+    }
+    .container { max-width: 1220px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    .topbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 18px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .dot {
+      width: 12px; height: 12px; border-radius: 50%; background: var(--muted);
+      box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.5); transition: all 0.25s;
+    }
+    .dot.live { background: var(--green); animation: pulse 1.6s infinite; }
+    .dot.loading { background: var(--amber); }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.6); }
+      70% { box-shadow: 0 0 0 10px rgba(34, 197, 94, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+    }
+    .brand h1 { font-size: 1.05rem; font-weight: 700; letter-spacing: 0.2px; }
+    .brand p { font-size: 0.8rem; color: var(--muted); }
+    .top-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .pill {
+      font-family: Consolas, monospace; font-size: 0.78rem;
+      background: var(--panel-2); border: 1px solid var(--border);
+      padding: 5px 10px; border-radius: 999px; color: #a7f3d0;
+    }
+    .btn {
+      border: none; border-radius: 10px; padding: 9px 15px; font-weight: 600; font-size: 0.88rem;
+      cursor: pointer; transition: transform 0.08s, background 0.15s; color: #fff;
+      display: inline-flex; align-items: center; gap: 7px;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary { background: var(--accent); }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-success { background: #16a34a; }
+    .btn-success:hover { background: #15803d; }
+    .btn-danger { background: #dc2626; }
+    .btn-danger:hover { background: #b91c1c; }
+    .btn-teal { background: #0f766e; }
+    .btn-teal:hover { background: #115e59; }
+    .btn-ghost { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+    .btn-ghost:hover { background: #232d45; }
+
+    .grid { display: grid; grid-template-columns: 1.65fr 1fr; gap: 16px; }
+    @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .card-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .card-title { font-size: 0.92rem; font-weight: 700; color: #cbd5e1; text-transform: uppercase; letter-spacing: 0.6px; }
+
+    textarea#transcript {
+      width: 100%; min-height: 155px; resize: vertical;
+      background: #0d1322; color: #f8fafc; border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px; font-size: 1.08rem; line-height: 1.55; outline: none;
+    }
+    textarea#transcript:focus { border-color: var(--accent); }
+
+    .mode-group { display: flex; gap: 8px; flex-wrap: wrap; }
+    .mode-btn {
+      flex: 1; min-width: 120px; background: var(--panel-2); border: 1px solid var(--border);
+      color: var(--muted); border-radius: 10px; padding: 9px 10px; cursor: pointer; text-align: left;
+      transition: all 0.15s;
+    }
+    .mode-btn strong { display: block; color: var(--text); font-size: 0.86rem; }
+    .mode-btn span { font-size: 0.74rem; }
+    .mode-btn.active { border-color: var(--accent); background: rgba(59, 130, 246, 0.16); color: #dbeafe; }
+
+    .action-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .status-banner {
+      font-size: 0.84rem; color: #7dd3fc; background: rgba(14, 165, 233, 0.09);
+      border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 10px; padding: 9px 12px;
+    }
+    .dropzone {
+      border: 1.5px dashed var(--border); border-radius: 10px; padding: 14px; text-align: center;
+      cursor: pointer; background: #0f1626; transition: border-color 0.2s; font-size: 0.85rem; color: var(--muted);
+    }
+    .dropzone:hover { border-color: var(--accent); color: var(--text); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 115px; overflow-y: auto; }
+    .chip {
+      font-size: 0.75rem; padding: 3px 9px; border-radius: 999px;
+      background: rgba(59, 130, 246, 0.15); border: 1px solid rgba(59, 130, 246, 0.35); color: #bfdbfe;
+    }
+    .chip.gv { background: rgba(20, 184, 166, 0.15); border-color: rgba(20, 184, 166, 0.4); color: #99f6e4; }
+    .chip.fix { background: rgba(34, 197, 94, 0.15); border-color: rgba(34, 197, 94, 0.35); color: #bbf7d0; }
+
+    .row-input { display: flex; gap: 8px; }
+    .row-input input {
+      flex: 1; background: #0d1322; border: 1px solid var(--border); color: var(--text);
+      border-radius: 9px; padding: 8px 11px; font-size: 0.85rem; outline: none;
+    }
+    .row-input input:focus { border-color: var(--teal); }
+    .toggle-row { display: flex; align-items: center; justify-content: space-between; font-size: 0.85rem; color: #fde68a; }
+    .toggle-row input { width: 17px; height: 17px; accent-color: var(--amber); cursor: pointer; }
+
+    pre#payloadPreview {
+      background: #0b101d; border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+      font-family: Consolas, monospace; font-size: 0.8rem; color: #cbd5e1;
+      white-space: pre-wrap; max-height: 185px; overflow-y: auto;
+    }
+    .history-list { display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto; }
+    .history-item {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; font-size: 0.84rem;
+    }
+    .history-meta { font-size: 0.74rem; color: var(--muted); margin-top: 3px; }
+    .tip-footer { font-size: 0.78rem; color: var(--muted); text-align: center; padding-top: 4px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Top Header -->
+    <div class="topbar">
+      <div class="brand">
+        <div id="statusDot" class="dot"></div>
+        <div>
+          <h1>Vi-En Real-Time Q&A — Antigravity Bridge</h1>
+          <p id="deviceLabel">RTX 5060 8GB • Local WASAPI Loopback • 100% Local Audio</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="latencyPill" class="pill">STT: -- ms | Fix: -- ms</span>
+        <button id="toggleListenBtn" class="btn btn-success" onclick="toggleListening()">▶ Bắt đầu nghe Teams</button>
+      </div>
+    </div>
+
+    <div id="statusBanner" class="status-banner">Đang kết nối máy chủ cục bộ...</div>
+
+    <!-- Main 2-Column Layout -->
+    <div class="grid">
+      <!-- Left: Live Transcript & Antigravity Control -->
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">Câu hỏi trực tiếp từ Microsoft Teams</span>
+          <div id="replacementChips" class="chips"></div>
+        </div>
+
+        <textarea id="transcript" placeholder="Câu hỏi của thầy/cô sau khi chuẩn hóa thuật ngữ AI sẽ tự động hiện tại đây (anh có thể sửa nhanh nếu cần)..."></textarea>
+
+        <div>
+          <div class="card-title" style="margin-bottom: 8px;">Chế độ trả lời trên Antigravity</div>
+          <div class="mode-group">
+            <button class="mode-btn active" data-mode="defense" onclick="setMode('defense')">
+              <strong>Bảo vệ (2 tầng)</strong>
+              <span>Chốt ý 2s + Giải thích sâu + Dự phòng xoáy</span>
+            </button>
+            <button class="mode-btn" data-mode="deep" onclick="setMode('deep')">
+              <strong>Học thuật sâu</strong>
+              <span>Cơ chế chi tiết + Công thức + Trade-off</span>
+            </button>
+            <button class="mode-btn" data-mode="quick" onclick="setMode('quick')">
+              <strong>Siêu nhanh</strong>
+              <span>3 gạch đầu dòng ngắn để nhắc từ khóa</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="action-row">
+          <button class="btn btn-primary" onclick="sendToAntigravity(false)">⚡ Gửi sang Antigravity (Ctrl+Shift+Q)</button>
+          <button class="btn btn-ghost" onclick="sendToAntigravity(true)">📋 Chỉ copy prompt</button>
+          <button class="btn btn-teal" onclick="simulateQuestion()">🧪 Mô phỏng câu hỏi AI</button>
+          <button class="btn btn-ghost" onclick="clearTranscript()">🗑 Xóa</button>
+        </div>
+
+        <div>
+          <div class="card-header" style="margin-bottom: 6px;">
+            <span class="card-title">Payload gần nhất gửi sang Antigravity</span>
+          </div>
+          <pre id="payloadPreview">Chưa có câu hỏi nào được gửi trong phiên này.</pre>
+        </div>
+      </div>
+
+      <!-- Right: Slide Context & Multi-Instructor Panel Bank -->
+      <div style="display: flex; flex-direction: column; gap: 16px;">
+        <!-- Slide Card -->
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">1. Ngữ cảnh Slide & Hotwords AI</span>
+            <span id="slideCount" class="pill">0 slide</span>
+          </div>
+          <div class="dropzone" onclick="document.getElementById('slideInput').click()">
+            <div id="slideFileName">📄 Nhấn để chọn file <strong>.pptx / .pdf / .md</strong> của bài thuyết trình</div>
+            <input id="slideInput" type="file" accept=".pptx,.pdf,.md,.txt" style="display:none" onchange="uploadSlides(event)" />
+          </div>
+          <div id="hotwordChips" class="chips"></div>
+        </div>
+
+        <!-- Speaker Panel Card -->
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">2. Hội đồng Giảng viên (Nhiều GV)</span>
+            <span id="panelCount" class="pill">0 GV</span>
+          </div>
+          <div class="row-input">
+            <input id="gvNameInput" type="text" placeholder="Tên GV (tuỳ chọn, vd: Thầy Phản Biện)" />
+            <button class="btn btn-teal" onclick="enrollSpeaker()">+ Lưu GV vừa nói</button>
+          </div>
+          <div id="panelChips" class="chips"></div>
+          <label class="toggle-row">
+            <span>Chỉ lọc & nhận câu hỏi từ Hội đồng GV</span>
+            <input id="filterToggle" type="checkbox" onchange="togglePanelFilter(this.checked)" />
+          </label>
+          <button class="btn btn-ghost" style="align-self: flex-start; font-size: 0.78rem; padding: 6px 10px;" onclick="clearPanel()">Xóa danh sách Hội đồng</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom: Q&A History -->
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">Lịch sử câu hỏi đã gửi trong phiên</span>
+      </div>
+      <div id="historyList" class="history-list">
+        <div style="color: var(--muted); font-size: 0.84rem;">Chưa có lịch sử.</div>
+      </div>
+    </div>
+
+    <div class="tip-footer">
+      Lưu ý khi trình chiếu trên Microsoft Teams: luôn chọn <strong>Share Window</strong> (chỉ chia sẻ cửa sổ PowerPoint/PDF), không chọn Entire Screen.
+    </div>
+  </div>
+
+  <script>
+    let currentState = null;
+
+    function renderState(state) {
+      currentState = state;
+      document.getElementById("statusBanner").textContent = state.status || "";
+      document.getElementById("deviceLabel").textContent = `${state.device} • Model: ${state.model_size} (${state.compute_type})`;
+
+      const dot = document.getElementById("statusDot");
+      const btn = document.getElementById("toggleListenBtn");
+      dot.className = "dot" + (state.is_listening ? " live" : state.is_loading_model ? " loading" : "");
+      if (state.is_listening) {
+        btn.className = "btn btn-danger";
+        btn.textContent = "⏹ Dừng nghe Teams";
+      } else if (state.is_loading_model) {
+        btn.className = "btn btn-ghost";
+        btn.textContent = "⏳ Đang nạp RTX 5060...";
+      } else {
+        btn.className = "btn btn-success";
+        btn.textContent = "▶ Bắt đầu nghe Teams";
+      }
+
+      const lat = state.last_latency || {};
+      document.getElementById("latencyPill").textContent =
+        `STT: ${lat.stt_ms ?? "--"} ms | Fix: ${lat.fix_ms ?? "--"} ms | Spk: ${lat.speaker ?? "--"}`;
+
+      const tx = document.getElementById("transcript");
+      if (document.activeElement !== tx) {
+        tx.value = state.current_transcript || "";
+      }
+
+      const repEl = document.getElementById("replacementChips");
+      repEl.innerHTML = "";
+      (lat.replacements || []).forEach(([raw, fixed]) => {
+        const c = document.createElement("span");
+        c.className = "chip fix";
+        c.textContent = `${raw} → ${fixed}`;
+        repEl.appendChild(c);
+      });
+
+      document.querySelectorAll(".mode-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.mode === state.answer_mode);
+      });
+
+      // Slides
+      const slides = state.slides || {};
+      document.getElementById("slideCount").textContent = `${slides.chunk_count || 0} slide`;
+      if (slides.filename) {
+        document.getElementById("slideFileName").innerHTML = `✅ Đã nạp: <strong>${slides.filename}</strong> (nhấn để đổi)`;
+      }
+      const hwEl = document.getElementById("hotwordChips");
+      hwEl.innerHTML = "";
+      (slides.hotwords || []).forEach((w) => {
+        const c = document.createElement("span");
+        c.className = "chip";
+        c.textContent = w;
+        hwEl.appendChild(c);
+      });
+
+      // Panel speakers
+      const labels = state.panel_labels || [];
+      document.getElementById("panelCount").textContent = `${labels.length} GV`;
+      document.getElementById("filterToggle").checked = !!state.panel_filter_enabled;
+      const pEl = document.getElementById("panelChips");
+      pEl.innerHTML = "";
+      if (!labels.length) {
+        pEl.innerHTML = '<span style="font-size:0.78rem;color:var(--muted)">Chưa lưu GV nào — đang ở chế độ Mở.</span>';
+      } else {
+        labels.forEach((lbl) => {
+          const c = document.createElement("span");
+          c.className = "chip gv";
+          c.textContent = `🎙 ${lbl}`;
+          pEl.appendChild(c);
+        });
+      }
+
+      // History
+      const hEl = document.getElementById("historyList");
+      const hist = state.history || [];
+      if (!hist.length) {
+        hEl.innerHTML = '<div style="color: var(--muted); font-size: 0.84rem;">Chưa có lịch sử.</div>';
+      } else {
+        hEl.innerHTML = "";
+        document.getElementById("payloadPreview").textContent = hist[0].payload;
+        hist.forEach((item) => {
+          const div = document.createElement("div");
+          div.className = "history-item";
+          div.innerHTML = `
+            <div>
+              <div><strong>[${item.timestamp}]</strong> ${escapeHtml(item.question)}</div>
+              <div class="history-meta">Chế độ: ${item.mode} • ${item.dispatch_ms} ms • ${escapeHtml(item.note)}</div>
+            </div>
+            <button class="btn btn-ghost" style="padding:5px 9px;font-size:0.76rem;" onclick='resendQuestion(${JSON.stringify(item.question)}, ${JSON.stringify(item.mode)})'>Gửi lại</button>
+          `;
+          hEl.appendChild(div);
+        });
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    }
+
+    async function postJson(url, body = {}) {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return res.json();
+    }
+
+    async function toggleListening() {
+      if (!currentState) return;
+      const url = currentState.is_listening ? "/api/listening/stop" : "/api/listening/start";
+      renderState(await postJson(url));
+    }
+
+    async function setMode(mode) {
+      renderState(await postJson("/api/mode", { mode }));
+    }
+
+    async function sendToAntigravity(dryRun) {
+      const question = document.getElementById("transcript").value.trim();
+      const mode = currentState ? currentState.answer_mode : "defense";
+      const data = await postJson("/api/send", { question, mode, dry_run: dryRun });
+      if (data.payload) document.getElementById("payloadPreview").textContent = data.payload;
+      if (data.state) renderState(data.state);
+    }
+
+    async function resendQuestion(question, mode) {
+      document.getElementById("transcript").value = question;
+      await sendToAntigravity(false);
+    }
+
+    async function simulateQuestion() {
+      renderState(await postJson("/api/simulate"));
+    }
+
+    async function clearTranscript() {
+      document.getElementById("transcript").value = "";
+      renderState(await postJson("/api/transcript/clear"));
+    }
+
+    async function enrollSpeaker() {
+      const input = document.getElementById("gvNameInput");
+      renderState(await postJson("/api/speaker/enroll", { label: input.value.trim() || null }));
+      input.value = "";
+    }
+
+    async function clearPanel() {
+      renderState(await postJson("/api/speaker/clear"));
+    }
+
+    async function togglePanelFilter(enabled) {
+      renderState(await postJson("/api/speaker/filter", { enabled }));
+    }
+
+    async function uploadSlides(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/slides/upload", { method: "POST", body: fd });
+      const data = await res.json();
+      if (data.error) {
+        alert(data.error);
+      } else {
+        renderState(data);
+      }
+    }
+
+    function connectWs() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws`);
+      ws.onmessage = (evt) => {
+        const msg = JSON.parse(evt.data);
+        if (msg.state) renderState(msg.state);
+      };
+      ws.onclose = () => setTimeout(connectWs, 1500);
+    }
+
+    connectWs();
+  </script>
+</body>
+</html>

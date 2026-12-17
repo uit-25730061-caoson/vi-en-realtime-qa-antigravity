@@ -57,6 +57,17 @@ def parse_args() -> argparse.Namespace:
         help="Only copy structured prompt to clipboard without focusing Antigravity window",
     )
     parser.add_argument(
+        "--web",
+        action="store_true",
+        help="Launch the modern local Web UI dashboard (http://127.0.0.1:8765)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="Port for the local Web UI server (default: 8765)",
+    )
+    parser.add_argument(
         "--simulate",
         action="store_true",
         help="Run a local end-to-end simulation without joining Microsoft Teams",
@@ -184,6 +195,18 @@ def main() -> None:
     args = parse_args()
     if args.simulate:
         run_simulation(args.slides, mode=args.mode)
+    elif args.web:
+        from src.web_server import run_web_ui
+
+        run_web_ui(
+            slides_path=args.slides,
+            model_size=args.model,
+            compute_type=args.compute_type,
+            port=args.port,
+            hotkey=args.hotkey,
+            auto_focus=not args.no_focus,
+            mode=args.mode,
+        )
     else:
         run_live(args)
 

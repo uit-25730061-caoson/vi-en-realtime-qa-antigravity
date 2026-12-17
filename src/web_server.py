@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import queue
 import tempfile
@@ -300,8 +301,10 @@ class RealtimeQAController:
 def create_web_app(controller: RealtimeQAController | None = None) -> Starlette:
     ctrl = controller or RealtimeQAController()
 
-    async def on_startup() -> None:
+    @asynccontextmanager
+    async def lifespan(_app: Starlette):
         ctrl.bind_loop(asyncio.get_running_loop())
+        yield
 
     async def index(_request: Request) -> FileResponse:
         return FileResponse(WEB_DIR / "index.html")
@@ -396,7 +399,7 @@ def create_web_app(controller: RealtimeQAController | None = None) -> Starlette:
             Route("/api/slides/upload", api_slides_upload, methods=["POST"]),
             WebSocketRoute("/ws", ws_endpoint),
         ],
-        on_startup=[on_startup],
+        lifespan=lifespan,
     )
     app.state.controller = ctrl
     return app

@@ -164,12 +164,9 @@ def _parse_pdf(path: Path) -> list[SlideChunk]:
 
 def _parse_markdown(path: Path) -> list[SlideChunk]:
     raw = path.read_text(encoding="utf-8")
-    sections = re.split(r"(?m)^(?=#{1,3}\s+)", raw)
+    sections = [s.strip() for s in re.split(r"(?m)^(?=#{1,3}\s+)", raw) if s.strip()]
     chunks: list[SlideChunk] = []
     for idx, sec in enumerate(sections, start=1):
-        sec = sec.strip()
-        if not sec:
-            continue
         first_line = sec.splitlines()[0].lstrip("#").strip()
         chunks.append(SlideChunk(index=idx, title=first_line[:80] or f"Section {idx}", content=sec))
     return chunks

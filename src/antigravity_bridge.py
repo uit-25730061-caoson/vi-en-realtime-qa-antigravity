@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import pyperclip
 
+from src.project_context import ProjectContext
 from src.slide_extractor import SlideDeckContext
+
+
+def _short_source(rel_path: str) -> str:
+    parts = Path(rel_path).parts
+    return "/".join(parts[-2:]) if len(parts) > 2 else rel_path
 
 
 @dataclass
@@ -33,8 +40,10 @@ class AntigravityBridge:
         auto_submit: bool = True,
         max_bullets: int = 3,
         answer_mode: str = "defense",
+        project_context: ProjectContext | None = None,
     ) -> None:
         self.deck_context = deck_context
+        self.project_context = project_context
         self.window_keywords = window_keywords
         self.auto_focus = auto_focus
         self.auto_submit = auto_submit
@@ -62,6 +71,20 @@ class AntigravityBridge:
             "deep": "[LIVE Q&A - GIẢI THÍCH HỌC THUẬT CHI TIẾT]",
         }
         lines = [header_map.get(mode, header_map["defense"])]
+
+        pc = self.project_context
+        if pc is not None:
+            if pc.brief:
+                lines.extend(["Tóm tắt đồ án của nhóm:", pc.brief.strip(), ""])
+            done, course = pc.retrieve(cleaned_question, k_project=3, k_course=2)
+            if done:
+                lines.append("Nhóm đã làm (trích tài liệu/code đồ án):")
+                for c in done:
+                    lines.append(f"- [{_short_source(c.source)}] {c.snippet(550, cleaned_question)}")
+            if course:
+                lines.append("Kiến thức môn học (bài giảng/transcript của thầy):")
+                for c in course:
+                    lines.append(f"- [{_short_source(c.source)}] {c.snippet(400, cleaned_question)}")
 
         if self.deck_context is not None:
             relevant = self.deck_context.retrieve_relevant(cleaned_question, top_k=top_k_slides)
@@ -101,6 +124,14 @@ class AntigravityBridge:
                     "1. **Mở lời chốt ý (1 câu ngắn):** Để nhìn lướt 2 giây nói ngay, không bị khựng.",
                     f"2. **Giải thích sâu ({self.max_bullets} ý):** Mỗi ý in đậm từ khóa chính + giải thích 1–2 câu rõ bản chất/cơ chế + dẫn số liệu/công thức từ slide nếu có.",
                     "3. **Phòng thủ câu hỏi xoáy (1 dòng):** Dự đoán 1 ý thầy dễ hỏi tiếp và hướng trả lời nhanh.",
+                ]
+            )
+        if pc is not None:
+            lines.extend(
+                [
+                    "",
+                    "Lưu ý: trả lời với vai thành viên nhóm, ưu tiên những gì nhóm đã thực sự làm ở phần trích đồ án; "
+                    "chỉ dùng số liệu có trong ngữ cảnh trên, nếu không có thì nói rõ là tài liệu nhóm chưa ghi, không bịa.",
                 ]
             )
         return "\n".join(lines)

@@ -11,6 +11,7 @@ from pathlib import Path
 from src.antigravity_bridge import AntigravityBridge
 from src.audio_loopback import AudioSegment, WasapiLoopbackListener
 from src.phonetic_corrector import PhoneticAICorrector
+from src.project_context import ProjectContext, build_multi_context, merged_hotwords, whisper_prompt
 from src.slide_extractor import SlideDeckContext, extract_slide_context
 from src.speaker_bank import PanelSpeakerBank
 from src.stt_engine import LocalWhisperEngine
@@ -68,6 +69,33 @@ def parse_args() -> argparse.Namespace:
         help="Port for the local Web UI server (default: 8765)",
     )
     parser.add_argument(
+        "--context-dir",
+        type=str,
+        action="append",
+        default=None,
+        help=(
+            "Folder to index (team project + lectures). Repeat it to add more folders, e.g. the course "
+            "folder and the team's Google Drive folder synced by Google Drive for desktop"
+        ),
+    )
+    parser.add_argument(
+        "--context-brief",
+        type=str,
+        default=None,
+        help="Optional .md/.txt project summary always sent with the question (default: top README of the folder)",
+    )
+    parser.add_argument(
+        "--speaker",
+        type=str,
+        default=None,
+        help="Capture this output device (name substring, e.g. 'AB13X') instead of the Windows default",
+    )
+    parser.add_argument(
+        "--list-speakers",
+        action="store_true",
+        help="List the output devices that can be captured, then exit",
+    )
+    parser.add_argument(
         "--simulate",
         action="store_true",
         help="Run a local end-to-end simulation without joining Microsoft Teams",
@@ -75,11 +103,26 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def run_simulation(slides_path: str | None, mode: str = "defense") -> None:
-    """Dry-run demonstration of Slide Extraction -> Phonetic Correction -> Antigravity Payload."""
+def load_project_context(context_dirs: list[str] | None, brief: str | None = None) -> ProjectContext | None:
+    if not context_dirs:
+        return None
+    return build_multi_context(context_dirs, brief_path=brief, progress=_print_index_progress)
+
+
+def _print_index_progress(msg: str) -> None:
+    if not msg.startswith("Đang đọc"):
+        print(f"[Context] {msg}")
+
+
+def run_simulation(
+    slides_path: str | None,
+    mode: str = "defense",
+    project: ProjectContext | None = None,
+) -> None:
+    """Dry-run demonstration of Context Retrieval -> Phonetic Correction -> Antigravity Payload."""
     deck: SlideDeckContext | None = extract_slide_context(slides_path) if slides_path else None
-    corrector = PhoneticAICorrector(extra_terms=deck.hotwords if deck else None)
-    bridge = AntigravityBridge(deck_context=deck, auto_focus=False, answer_mode=mode)
+    corrector = PhoneticAICorrector(extra_terms=merged_hotwords(deck, project))
+    bridge = AntigravityBridge(deck_context=deck, auto_focus=False, answer_mode=mode, project_context=project)
 
     sample_raw = (
         "Thầy muốn hỏi là khi em dùng lô ra để phai tun mô hình chăn pho mơ "
@@ -107,18 +150,26 @@ def run_live(args: argparse.Namespace) -> None:
         deck = extract_slide_context(args.slides)
         print(f"[Slides] Loaded {len(deck.chunks)} chunks & {len(deck.hotwords)} AI hotwords from {Path(args.slides).name}")
 
-    corrector = PhoneticAICorrector(extra_terms=deck.hotwords if deck else None)
-    bridge = AntigravityBridge(deck_context=deck, auto_focus=not args.no_focus, answer_mode=args.mode)
+    project = load_project_context(args.context_dir, args.context_brief)
+    corrector = PhoneticAICorrector(extra_terms=merged_hotwords(deck, project))
+    bridge = AntigravityBridge(
+        deck_context=deck,
+        auto_focus=not args.no_focus,
+        answer_mode=args.mode,
+        project_context=project,
+    )
     speaker_bank = PanelSpeakerBank(similarity_threshold=0.80)
     stt = LocalWhisperEngine(
         model_size=args.model,
         device="cuda",
         compute_type=args.compute_type,
-        initial_prompt=deck.build_whisper_prompt() if deck else None,
-        hotwords=deck.hotwords if deck else None,
+        initial_prompt=whisper_prompt(deck, project),
+        hotwords=merged_hotwords(deck, project),
     )
 
-    seg_queue: queue.Queue[AudioSegment] = queue.Queue()
+    # Holds audio segments, plus threading.Event barriers used by the hotkey to wait
+    # until every segment captured before the key press has been transcribed.
+    seg_queue: queue.Queue[AudioSegment | threading.Event] = queue.Queue()
 
     def _on_send(question_text: str, selected_mode: str) -> None:
         res = bridge.send(question_text, answer_mode=selected_mode)
@@ -143,7 +194,10 @@ def run_live(args: argparse.Namespace) -> None:
         hotkey_label=args.hotkey.upper(),
         default_mode=args.mode,
     )
-    listener = WasapiLoopbackListener(on_segment=lambda seg: seg_queue.put(seg))
+    listener = WasapiLoopbackListener(
+        on_segment=lambda seg: seg_queue.put(seg),
+        speaker_device=args.speaker,
+    )
 
     def _worker() -> None:
         hud.set_status(f"Loading {args.model} ({args.compute_type}) on RTX 5060...")
@@ -153,6 +207,9 @@ def run_live(args: argparse.Namespace) -> None:
 
         while True:
             seg = seg_queue.get()
+            if isinstance(seg, threading.Event):
+                seg.set()
+                continue
             spk = speaker_bank.identify(seg.audio_f32_16k)
             if hud.is_panel_filter_enabled() and spk.panel_size > 0 and not spk.matched:
                 hud.set_status(
@@ -176,10 +233,20 @@ def run_live(args: argparse.Namespace) -> None:
     try:
         import keyboard
 
-        def _on_hotkey() -> None:
-            listener.flush_now()
-            time.sleep(0.15)
+        def _flush_then_send() -> None:
+            # 1) Make the capture thread emit the utterance still being buffered.
+            listener.flush_now().wait(timeout=1.0)
+            # 2) Queue a barrier behind it and wait until the STT worker reaches it,
+            #    so the teacher's last sentence is already in the HUD before sending.
+            barrier = threading.Event()
+            seg_queue.put(barrier)
+            if not barrier.wait(timeout=8.0):
+                hud.set_status("STT chậm (>8s) — gửi phần câu hỏi đã có")
             hud.trigger_send_from_thread()
+
+        def _on_hotkey() -> None:
+            # Never block the keyboard hook thread.
+            threading.Thread(target=_flush_then_send, name="hotkey-send", daemon=True).start()
 
         keyboard.add_hotkey(args.hotkey, _on_hotkey)
     except Exception:
@@ -191,10 +258,47 @@ def run_live(args: argparse.Namespace) -> None:
         listener.stop()
 
 
+def list_speakers() -> None:
+    from src.audio_loopback import list_loopback_devices
+
+    devices, default_name = list_loopback_devices()
+    print(f"Loa mặc định của Windows: {default_name}")
+    print("Các loa có thể nghe (dùng một phần tên cho --speaker):")
+    for d in devices:
+        mark = "  (mặc định)" if default_name in str(d["name"]) else ""
+        print(f"  - {d['name']}{mark}")
+
+
+def check_speaker(speaker: str | None) -> bool:
+    """Fail fast with a readable message if --speaker matches no / several devices."""
+    from src.audio_loopback import list_loopback_devices, select_loopback_device
+
+    try:
+        devices, default_name = list_loopback_devices()
+        chosen = select_loopback_device(devices, default_name, speaker)
+    except ValueError as exc:
+        print(f"[Speaker] {exc}")
+        return False
+    except Exception as exc:  # pyaudiowpatch missing / no WASAPI
+        print(f"[Speaker] Không kiểm tra được thiết bị âm thanh: {exc}")
+        return True
+    print(f"[Speaker] Nghe từ: {chosen['name']}")
+    return True
+
+
 def main() -> None:
     args = parse_args()
+    if args.list_speakers:
+        list_speakers()
+        return
+    if not args.simulate and not check_speaker(args.speaker):
+        raise SystemExit(2)
     if args.simulate:
-        run_simulation(args.slides, mode=args.mode)
+        run_simulation(
+            args.slides,
+            mode=args.mode,
+            project=load_project_context(args.context_dir, args.context_brief),
+        )
     elif args.web:
         from src.web_server import run_web_ui
 
@@ -206,6 +310,9 @@ def main() -> None:
             hotkey=args.hotkey,
             auto_focus=not args.no_focus,
             mode=args.mode,
+            speaker_device=args.speaker,
+            context_dir=args.context_dir,
+            context_brief=args.context_brief,
         )
     else:
         run_live(args)

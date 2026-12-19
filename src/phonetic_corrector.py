@@ -61,6 +61,9 @@ class PhoneticAICorrector:
                 self.canonical_terms.append(term)
 
         self.canonical_lookup: dict[str, str] = {t.lower(): t for t in self.canonical_terms}
+        # Everyday Vietnamese phrases ("rắc rối", "bãi rác", ...) whose syllables must not be
+        # rewritten into AI terms even though a short phonetic key ("rắc", "rác") matches them.
+        self._protected_regex = self._compile_phrase_regex(data.get("protected_phrases", []))
         self.fuzzy_threshold = fuzzy_threshold
         self._phonetic_regex = self._compile_phonetic_regex(self.phonetic_map)
 
@@ -74,6 +77,14 @@ class PhoneticAICorrector:
         pattern = r"(?<!\w)(" + "|".join(escaped) + r")(?!\w)"
         return re.compile(pattern, flags=re.IGNORECASE)
 
+    @staticmethod
+    def _compile_phrase_regex(phrases: Iterable[str]) -> re.Pattern[str] | None:
+        keys = sorted({p.strip().lower() for p in phrases if p and p.strip()}, key=len, reverse=True)
+        if not keys:
+            return None
+        pattern = r"(?<!\w)(" + "|".join(re.escape(k) for k in keys) + r")(?!\w)"
+        return re.compile(pattern, flags=re.IGNORECASE)
+
     def correct(self, text: str) -> CorrectionResult:
         """Apply phonetic replacement + fuzzy canonical restoration and measure latency."""
         t0 = time.perf_counter()
@@ -85,8 +96,13 @@ class PhoneticAICorrector:
 
         # Stage 1: Exact Vietnamese-accented phonetic phrase mapping
         if self._phonetic_regex is not None:
+            protected_spans = self._protected_spans(working)
+
             def _replace_match(m: re.Match[str]) -> str:
                 matched = m.group(0)
+                start, end = m.span()
+                if self._in_spans(start, end, protected_spans):
+                    return matched
                 target = self.phonetic_map[matched.lower()]
                 if matched != target:
                     replacements.append((matched, target))
@@ -95,8 +111,12 @@ class PhoneticAICorrector:
             working = self._phonetic_regex.sub(_replace_match, working)
 
         # Stage 2: ASCII token casing & close fuzzy recovery against canonical + slide terms
+        stage2_protected = self._protected_spans(working)
+
         def _fix_ascii_token(m: re.Match[str]) -> str:
             tok = m.group(0)
+            if self._in_spans(m.start(), m.end(), stage2_protected):
+                return tok
             low = tok.lower()
             if low in self.canonical_lookup:
                 canonical = self.canonical_lookup[low]
@@ -121,6 +141,15 @@ class PhoneticAICorrector:
             replacements=replacements,
             latency_ms=round(latency_ms, 3),
         )
+
+    def _protected_spans(self, text: str) -> list[tuple[int, int]]:
+        if self._protected_regex is None:
+            return []
+        return [pm.span() for pm in self._protected_regex.finditer(text)]
+
+    @staticmethod
+    def _in_spans(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
+        return any(ps <= start and end <= pe for ps, pe in spans)
 
     def _best_fuzzy_match(self, token_lower: str) -> tuple[str | None, float]:
         best_term: str | None = None

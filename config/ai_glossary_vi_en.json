@@ -5,6 +5,15 @@
     "domain": "AI / Machine Learning / Deep Learning / NLP / CV"
   },
   "phonetic_map": {
+    "lockmail": "log-Mel",
+    "lóc mail": "log-Mel",
+    "lắp mail": "log-Mel",
+    "lóc meo": "log-Mel",
+    "log mail": "log-Mel",
+    "mô đồ": "model",
+    "mô đồn": "model",
+    "đê xi ben": "decibel",
+    "đề xi ben": "decibel",
     "lô ra": "LoRA",
     "lo ra": "LoRA",
     "lô-ra": "LoRA",
@@ -93,6 +102,13 @@
     "in tám": "INT8",
     "ép pi mười sáu": "FP16"
   },
+  "protected_phrases": [
+    "rắc rối", "rắc rồi", "gieo rắc", "rắc lên", "rắc thêm",
+    "rác thải", "rác rưởi", "bãi rác", "thùng rác", "đổ rác", "nhặt rác", "dọn rác", "xả rác",
+    "rát họng", "đau rát", "nóng rát", "rát mặt", "rát rạt",
+    "gan dạ", "gan góc", "gan lì", "lá gan", "to gan", "bệnh gan", "ung thư gan", "có gan", "gan ruột",
+    "vát cạnh", "vát mép", "vát chéo", "vát nhọn"
+  ],
   "canonical_terms": [
     "LoRA", "QLoRA", "RAG", "F1-score", "Transformer", "Attention",
     "Self-Attention", "FlashAttention", "overfitting", "underfitting",

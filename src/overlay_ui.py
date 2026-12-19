@@ -184,6 +184,8 @@ class GlanceableHUD:
         if q:
             mode = self.mode_var.get() if self.mode_var else "defense"
             self.on_send_clicked(q, mode)
+            # Start the next question from an empty box (payload stays on the clipboard).
+            self.text_box.delete("1.0", tk.END)
 
     def _handle_clear(self) -> None:
         self.text_box.delete("1.0", tk.END)

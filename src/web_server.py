@@ -22,11 +22,40 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from src.antigravity_bridge import AntigravityBridge
 from src.audio_loopback import AudioSegment, WasapiLoopbackListener
 from src.phonetic_corrector import PhoneticAICorrector
+from src.project_context import (
+    DEFAULT_CACHE_DIR,
+    ProjectContext,
+    build_multi_context,
+    merged_hotwords,
+    whisper_prompt,
+)
 from src.slide_extractor import SlideDeckContext, extract_slide_context
 from src.speaker_bank import PanelSpeakerBank
 from src.stt_engine import LocalWhisperEngine
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
+RECENT_CONTEXT_FILE = DEFAULT_CACHE_DIR.parent / "recent_context_dirs.json"
+MAX_RECENT_CONTEXT = 8
+
+
+def pick_folder_dialog(initial_dir: str | None = None) -> str | None:
+    """Open the native folder picker (runs on the local machine that hosts the Web UI)."""
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    try:
+        chosen = filedialog.askdirectory(
+            parent=root,
+            title="Chọn folder môn học (slide, bài giảng, đồ án)",
+            initialdir=initial_dir or str(Path.home()),
+            mustexist=True,
+        )
+    finally:
+        root.destroy()
+    return str(Path(chosen)) if chosen else None
 
 
 @dataclass
@@ -49,19 +78,39 @@ class RealtimeQAController:
         compute_type: str = "int8_float16",
         auto_focus: bool = True,
         default_mode: str = "defense",
+        speaker_device: str | None = None,
+        context_dir: str | list[str] | None = None,
+        context_brief: str | None = None,
+        recent_context_file: str | Path | None = RECENT_CONTEXT_FILE,
     ) -> None:
         self.model_size = model_size
+        self.speaker_device = speaker_device
         self.compute_type = compute_type
         self.auto_focus = auto_focus
         self.answer_mode = default_mode
         self.panel_filter_enabled = False
 
         self.deck: SlideDeckContext | None = extract_slide_context(slides_path) if slides_path else None
-        self.corrector = PhoneticAICorrector(extra_terms=self.deck.hotwords if self.deck else None)
+        self.context_dirs: list[str] = (
+            [context_dir] if isinstance(context_dir, str) else list(context_dir or [])
+        )
+        self.context_brief = context_brief
+        self.is_indexing = False
+        self.index_progress = ""
+        self._index_lock = threading.Lock()
+        self._recent_file = Path(recent_context_file) if recent_context_file else None
+        self.recent_context_dirs: list[str] = self._load_recent()
+        self.project: ProjectContext | None = (
+            build_multi_context(self.context_dirs, brief_path=context_brief) if self.context_dirs else None
+        )
+        if self.project is not None:
+            self._remember_recent(self.context_dirs)
+        self.corrector = PhoneticAICorrector(extra_terms=merged_hotwords(self.deck, self.project))
         self.bridge = AntigravityBridge(
             deck_context=self.deck,
             auto_focus=auto_focus,
             answer_mode=default_mode,
+            project_context=self.project,
         )
         self.speaker_bank = PanelSpeakerBank(similarity_threshold=0.80)
 
@@ -75,7 +124,8 @@ class RealtimeQAController:
 
         self._stt: LocalWhisperEngine | None = None
         self._listener: WasapiLoopbackListener | None = None
-        self._seg_queue: queue.Queue[AudioSegment | None] = queue.Queue()
+        # Audio segments, threading.Event barriers (see _drain_pending_segments), or None to stop.
+        self._seg_queue: queue.Queue[AudioSegment | threading.Event | None] = queue.Queue()
         self._worker_thread: threading.Thread | None = None
         self._clients: set[WebSocket] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -98,6 +148,24 @@ class RealtimeQAController:
                 "filename": Path(self.deck.source_path).name if self.deck else None,
                 "chunk_count": len(self.deck.chunks) if self.deck else 0,
                 "hotwords": self.deck.hotwords[:30] if self.deck else [],
+            },
+            "project": (
+                {
+                    "root": "; ".join(Path(r).name for r in self.project.root.split("; ")),
+                    "hotwords": self.project.hotwords[:30],
+                    **self.project.stats(),
+                }
+                if self.project
+                else None
+            ),
+            "context": {
+                "dirs": self.context_dirs,
+                "is_indexing": self.is_indexing,
+                "progress": self.index_progress,
+                "recent": [
+                    {"path": d, "name": Path(d).name or d, "exists": Path(d).is_dir()}
+                    for d in self.recent_context_dirs
+                ],
             },
             "current_transcript": self.current_transcript,
             "last_latency": self.last_latency,
@@ -130,13 +198,104 @@ class RealtimeQAController:
         for ws in stale:
             self._clients.discard(ws)
 
+    def _refresh_terms(self) -> None:
+        """Push slide + folder terms into the corrector, the bridge and the running STT engine."""
+        self.corrector = PhoneticAICorrector(extra_terms=merged_hotwords(self.deck, self.project))
+        self.bridge.deck_context = self.deck
+        self.bridge.project_context = self.project
+        if self._stt is not None:
+            self._stt.initial_prompt = whisper_prompt(self.deck, self.project)
+            self._stt.hotwords_str = " ".join((merged_hotwords(self.deck, self.project) or [])[:35])
+
+    def _load_recent(self) -> list[str]:
+        if self._recent_file is None or not self._recent_file.exists():
+            return []
+        try:
+            data = json.loads(self._recent_file.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return []
+        return [str(d) for d in data if isinstance(d, str)][:MAX_RECENT_CONTEXT]
+
+    def _remember_recent(self, dirs: list[str]) -> None:
+        merged = list(dirs) + [d for d in self.recent_context_dirs if d not in dirs]
+        self.recent_context_dirs = merged[:MAX_RECENT_CONTEXT]
+        if self._recent_file is None:
+            return
+        try:
+            self._recent_file.parent.mkdir(parents=True, exist_ok=True)
+            self._recent_file.write_text(json.dumps(self.recent_context_dirs, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    def load_context_folder(self, path: str, background: bool = True) -> dict[str, Any]:
+        """Index one course folder and make it the active context (replaces the previous one)."""
+        folder = Path(str(path).strip().strip('"')).expanduser()
+        if not folder.is_dir():
+            self.status_text = f"Không tìm thấy folder: {folder}"
+            self.broadcast_sync("state_update")
+            return {"ok": False, "error": self.status_text, "state": self.snapshot()}
+        if not self._index_lock.acquire(blocking=False):
+            return {"ok": False, "error": "Đang index một folder khác, đợi xong rồi nạp tiếp.", "state": self.snapshot()}
+
+        self.is_indexing = True
+        self.index_progress = f"Bắt đầu đọc {folder.name}..."
+        self.status_text = f"Đang index folder môn học: {folder.name}"
+        self.broadcast_sync("state_update")
+
+        last_push = [0.0]
+
+        def _progress(msg: str) -> None:
+            self.index_progress = msg
+            now = time.perf_counter()
+            if now - last_push[0] > 0.3 or not msg.startswith("Đang đọc"):
+                last_push[0] = now
+                self.broadcast_sync("state_update")
+
+        def _run() -> None:
+            t0 = time.perf_counter()
+            try:
+                project = build_multi_context([str(folder)], brief_path=self.context_brief, progress=_progress)
+                self.project = project
+                self.context_dirs = [str(folder)]
+                self._refresh_terms()
+                self._remember_recent(self.context_dirs)
+                s = project.stats()
+                self.status_text = (
+                    f"Đã nạp folder '{folder.name}': {s['files']} file, {s['chunks']} đoạn, "
+                    f"{len(project.hotwords)} thuật ngữ ({time.perf_counter() - t0:.1f}s)"
+                )
+                self.index_progress = ""
+            except Exception as exc:
+                self.status_text = f"Lỗi khi index folder {folder.name}: {exc}"
+                self.index_progress = ""
+            finally:
+                self.is_indexing = False
+                self._index_lock.release()
+                self.broadcast_sync("state_update")
+
+        if background:
+            threading.Thread(target=_run, name="context-indexer", daemon=True).start()
+        else:
+            _run()
+        return {"ok": True, "state": self.snapshot()}
+
+    def clear_context(self) -> dict[str, Any]:
+        self.project = None
+        self.context_dirs = []
+        self._refresh_terms()
+        self.status_text = "Đã bỏ folder môn học (chỉ còn slide nếu có)"
+        self.broadcast_sync("state_update")
+        return self.snapshot()
+
+    def forget_recent(self, path: str) -> dict[str, Any]:
+        self.recent_context_dirs = [d for d in self.recent_context_dirs if d != path]
+        self._remember_recent([])
+        self.broadcast_sync("state_update")
+        return self.snapshot()
+
     def load_slides_file(self, path: str | Path) -> dict[str, Any]:
         self.deck = extract_slide_context(path)
-        self.corrector = PhoneticAICorrector(extra_terms=self.deck.hotwords)
-        self.bridge.deck_context = self.deck
-        if self._stt is not None:
-            self._stt.initial_prompt = self.deck.build_whisper_prompt()
-            self._stt.hotwords_str = " ".join(self.deck.hotwords[:35])
+        self._refresh_terms()
         self.status_text = (
             f"Đã nạp {len(self.deck.chunks)} slide & {len(self.deck.hotwords)} thuật ngữ AI "
             f"từ {Path(path).name}"
@@ -159,12 +318,15 @@ class RealtimeQAController:
                         model_size=self.model_size,
                         device="cuda",
                         compute_type=self.compute_type,
-                        initial_prompt=self.deck.build_whisper_prompt() if self.deck else None,
-                        hotwords=self.deck.hotwords if self.deck else None,
+                        initial_prompt=whisper_prompt(self.deck, self.project),
+                        hotwords=merged_hotwords(self.deck, self.project),
                     )
                     self._stt.load(warmup=True)
 
-                self._listener = WasapiLoopbackListener(on_segment=lambda seg: self._seg_queue.put(seg))
+                self._listener = WasapiLoopbackListener(
+                    on_segment=lambda seg: self._seg_queue.put(seg),
+                    speaker_device=self.speaker_device,
+                )
                 self._listener.start()
                 time.sleep(0.25)
 
@@ -178,6 +340,9 @@ class RealtimeQAController:
                     seg = self._seg_queue.get()
                     if seg is None:
                         break
+                    if isinstance(seg, threading.Event):
+                        seg.set()
+                        continue
                     self._process_segment(seg)
             except Exception as exc:
                 self.is_loading_model = False
@@ -247,13 +412,27 @@ class RealtimeQAController:
         self.broadcast_sync("state_update")
         return self.snapshot()
 
+    def _drain_pending_segments(self, timeout_sec: float = 8.0) -> None:
+        """Flush the buffered utterance and wait until the STT worker has transcribed it."""
+        listener = self._listener
+        worker = self._worker_thread
+        if listener is None or not self.is_listening or worker is None or not worker.is_alive():
+            return
+        listener.flush_now().wait(timeout=1.0)
+        barrier = threading.Event()
+        self._seg_queue.put(barrier)
+        barrier.wait(timeout=timeout_sec)
+
     def send_to_antigravity(
         self,
         question: str | None = None,
         mode: str | None = None,
         dry_run: bool = False,
     ) -> dict[str, Any]:
-        if self._listener is not None:
+        if question is None:
+            # Hotkey path: include the teacher's last sentence before sending.
+            self._drain_pending_segments()
+        elif self._listener is not None:
             self._listener.flush_now()
         text = (question if question is not None else self.current_transcript).strip()
         if not text:
@@ -264,6 +443,9 @@ class RealtimeQAController:
         selected_mode = (mode or self.answer_mode).lower()
         self.answer_mode = selected_mode
         res = self.bridge.send(text, dry_run=dry_run, answer_mode=selected_mode)
+        if not dry_run:
+            # Start the next question from an empty box instead of piling up the whole session.
+            self.current_transcript = ""
         self.history.insert(
             0,
             QAHistoryItem(
@@ -307,7 +489,8 @@ def create_web_app(controller: RealtimeQAController | None = None) -> Starlette:
         yield
 
     async def index(_request: Request) -> FileResponse:
-        return FileResponse(WEB_DIR / "index.html")
+        # no-store: a stale cached page would call API routes the running server no longer matches.
+        return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-store"})
 
     async def api_state(_request: Request) -> JSONResponse:
         return JSONResponse(ctrl.snapshot())
@@ -373,6 +556,30 @@ def create_web_app(controller: RealtimeQAController | None = None) -> Starlette:
         saved.write_bytes(await upload.read())
         return JSONResponse(ctrl.load_slides_file(saved))
 
+    async def api_context_pick(_request: Request) -> JSONResponse:
+        start = ctrl.context_dirs[0] if ctrl.context_dirs else (ctrl.recent_context_dirs or [None])[0]
+        try:
+            chosen = await asyncio.to_thread(pick_folder_dialog, start)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"Không mở được hộp chọn folder: {exc}", "state": ctrl.snapshot()})
+        if not chosen:
+            return JSONResponse({"ok": False, "cancelled": True, "state": ctrl.snapshot()})
+        return JSONResponse(ctrl.load_context_folder(chosen))
+
+    async def api_context_load(request: Request) -> JSONResponse:
+        body = await request.json()
+        path = str(body.get("path") or "").strip()
+        if not path:
+            return JSONResponse({"ok": False, "error": "Thiếu đường dẫn folder", "state": ctrl.snapshot()}, status_code=400)
+        return JSONResponse(ctrl.load_context_folder(path))
+
+    async def api_context_clear(_request: Request) -> JSONResponse:
+        return JSONResponse(ctrl.clear_context())
+
+    async def api_context_forget(request: Request) -> JSONResponse:
+        body = await request.json()
+        return JSONResponse(ctrl.forget_recent(str(body.get("path") or "")))
+
     async def ws_endpoint(websocket: WebSocket) -> None:
         await websocket.accept()
         ctrl._clients.add(websocket)
@@ -397,6 +604,10 @@ def create_web_app(controller: RealtimeQAController | None = None) -> Starlette:
             Route("/api/speaker/clear", api_speaker_clear, methods=["POST"]),
             Route("/api/speaker/filter", api_speaker_filter, methods=["POST"]),
             Route("/api/slides/upload", api_slides_upload, methods=["POST"]),
+            Route("/api/context/pick", api_context_pick, methods=["POST"]),
+            Route("/api/context/load", api_context_load, methods=["POST"]),
+            Route("/api/context/clear", api_context_clear, methods=["POST"]),
+            Route("/api/context/forget", api_context_forget, methods=["POST"]),
             WebSocketRoute("/ws", ws_endpoint),
         ],
         lifespan=lifespan,
@@ -415,6 +626,9 @@ def run_web_ui(
     auto_focus: bool = True,
     mode: str = "defense",
     open_browser: bool = True,
+    speaker_device: str | None = None,
+    context_dir: str | list[str] | None = None,
+    context_brief: str | None = None,
 ) -> None:
     """Start the local Web UI server and register optional global hotkey."""
     import uvicorn
@@ -426,13 +640,23 @@ def run_web_ui(
         compute_type=compute_type,
         auto_focus=auto_focus,
         default_mode=mode,
+        speaker_device=speaker_device,
+        context_dir=context_dir,
+        context_brief=context_brief,
     )
+    if ctrl.project is not None:
+        s = ctrl.project.stats()
+        print(f"[Context] {s['files']} file, {s['chunks']} đoạn (đồ án {s['project_chunks']}, môn {s['course_chunks']})")
     app = create_web_app(ctrl)
 
     try:
         import keyboard
 
-        keyboard.add_hotkey(hotkey, lambda: ctrl.send_to_antigravity())
+        # Run in a thread: sending may wait for STT, which must not block the keyboard hook.
+        keyboard.add_hotkey(
+            hotkey,
+            lambda: threading.Thread(target=ctrl.send_to_antigravity, name="hotkey-send", daemon=True).start(),
+        )
     except Exception:
         pass
 

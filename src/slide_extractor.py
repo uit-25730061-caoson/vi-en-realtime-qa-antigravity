@@ -45,16 +45,12 @@ class SlideDeckContext:
     chunks: list[SlideChunk] = field(default_factory=list)
     hotwords: list[str] = field(default_factory=list)
 
-    def build_whisper_prompt(self, max_terms: int = 40) -> str:
+    def build_whisper_prompt(self, max_terms: int = 20) -> str:
         """Build an initial_prompt string biasing faster-whisper toward AI terms."""
+        # Terms only: a Vietnamese lead-in sentence gets copied into short utterances
+        # ("Câu hỏi vấn đề...") — measured on a real 21-minute class replay.
         terms = self.hotwords[:max_terms]
-        if not terms:
-            return "Câu hỏi vấn đáp môn Trí tuệ nhân tạo bằng tiếng Việt pha thuật ngữ tiếng Anh."
-        return (
-            "Câu hỏi vấn đáp Trí tuệ nhân tạo bằng tiếng Việt có các thuật ngữ: "
-            + ", ".join(terms)
-            + "."
-        )
+        return ", ".join(terms) + "." if terms else ""
 
     def retrieve_relevant(self, question: str, top_k: int = 2) -> list[SlideChunk]:
         """Lightweight sub-millisecond lexical overlap retrieval over slide chunks."""

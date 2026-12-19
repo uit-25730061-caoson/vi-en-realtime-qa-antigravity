@@ -20,6 +20,59 @@ class AudioSegment:
     capture_end_ts: float
 
 
+class UtteranceSegmenter:
+    """RMS-energy + hangover-silence segmenter shared by live capture and offline replay.
+
+    Feed 16 kHz mono float chunks (about 50 ms each); finished utterances come back as arrays.
+    """
+
+    def __init__(
+        self,
+        rms_threshold: float = 0.012,
+        silence_hangover_sec: float = 0.85,
+        min_speech_sec: float = 0.6,
+        max_utterance_sec: float = 18.0,
+    ) -> None:
+        self.rms_threshold = rms_threshold
+        self.silence_hangover_sec = silence_hangover_sec
+        self.min_speech_sec = min_speech_sec
+        self.max_utterance_sec = max_utterance_sec
+        self._chunks: list[np.ndarray] = []
+        self._samples = 0
+        self._silence = 0.0
+        self._in_speech = False
+
+    def _take(self) -> np.ndarray | None:
+        audio = None
+        if self._chunks and self._samples / 16000.0 >= self.min_speech_sec:
+            audio = np.concatenate(self._chunks, axis=0)
+        self._chunks = []
+        self._samples = 0
+        self._silence = 0.0
+        self._in_speech = False
+        return audio
+
+    def feed(self, chunk_16k: np.ndarray) -> np.ndarray | None:
+        """Add one chunk; return a finished utterance when silence or the length cap ends it."""
+        rms = float(np.sqrt(np.mean(chunk_16k**2))) if len(chunk_16k) else 0.0
+        if rms >= self.rms_threshold:
+            self._in_speech = True
+            self._silence = 0.0
+        elif self._in_speech:
+            self._silence += len(chunk_16k) / 16000.0
+        else:
+            return None
+        self._chunks.append(chunk_16k)
+        self._samples += len(chunk_16k)
+        if self._silence >= self.silence_hangover_sec or self._samples / 16000.0 >= self.max_utterance_sec:
+            return self._take()
+        return None
+
+    def flush(self) -> np.ndarray | None:
+        """Force out whatever is buffered (hotkey), if it is long enough to be speech."""
+        return self._take()
+
+
 def _resample_to_16k_mono(pcm_bytes: bytes, channels: int, sample_rate: int) -> np.ndarray:
     """Convert raw int16 interleaved PCM bytes to 16kHz mono float32 [-1, 1]."""
     samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
@@ -33,6 +86,50 @@ def _resample_to_16k_mono(pcm_bytes: bytes, channels: int, sample_rate: int) -> 
     x_old = np.linspace(0.0, 1.0, num=len(samples), endpoint=False)
     x_new = np.linspace(0.0, 1.0, num=target_len, endpoint=False)
     return np.interp(x_new, x_old, samples).astype(np.float32)
+
+
+def select_loopback_device(
+    loopback_devices: list[dict],
+    default_output_name: str,
+    speaker_device: str | None = None,
+) -> dict:
+    """Pick the loopback device to capture.
+
+    - `speaker_device` given: case-insensitive substring match on the device name
+      (e.g. "AB13X"), so capture no longer follows whatever Windows' default output is.
+    - Otherwise: the loopback twin of the Windows default output device.
+    Raises ValueError (listing the available devices) when nothing or more than one matches.
+    """
+    names = [str(d["name"]) for d in loopback_devices]
+    available = "\n  - ".join(names) or "(none)"
+    if speaker_device:
+        wanted = speaker_device.strip().lower()
+        matches = [d for d in loopback_devices if wanted in str(d["name"]).lower()]
+        if len(matches) == 1:
+            return matches[0]
+        if not matches:
+            raise ValueError(
+                f"Không tìm thấy loa khớp '{speaker_device}'. Các loa loopback hiện có:\n  - {available}"
+            )
+        listed = "\n  - ".join(str(d["name"]) for d in matches)
+        raise ValueError(f"'{speaker_device}' khớp nhiều loa, hãy ghi rõ hơn:\n  - {listed}")
+
+    for d in loopback_devices:
+        if default_output_name in str(d["name"]):
+            return d
+    raise ValueError(
+        f"Không tìm thấy loopback cho loa mặc định '{default_output_name}'. Các loa hiện có:\n  - {available}"
+    )
+
+
+def list_loopback_devices() -> tuple[list[dict], str]:
+    """Return (loopback devices, Windows default output name) via pyaudiowpatch."""
+    import pyaudiowpatch as pyaudio
+
+    with pyaudio.PyAudio() as p:
+        wasapi_info = p.get_host_api_info_by_type(pyaudio.paWASAPI)
+        default_name = str(p.get_device_info_by_index(wasapi_info["defaultOutputDevice"])["name"])
+        return list(p.get_loopback_device_info_generator()), default_name
 
 
 class WasapiLoopbackListener:
@@ -49,8 +146,10 @@ class WasapiLoopbackListener:
         silence_hangover_sec: float = 0.85,
         min_speech_sec: float = 0.6,
         max_utterance_sec: float = 18.0,
+        speaker_device: str | None = None,
     ) -> None:
         self.on_segment = on_segment
+        self.speaker_device = speaker_device
         self.rms_threshold = rms_threshold
         self.silence_hangover_sec = silence_hangover_sec
         self.min_speech_sec = min_speech_sec
@@ -58,6 +157,8 @@ class WasapiLoopbackListener:
 
         self._stop_event = threading.Event()
         self._flush_event = threading.Event()
+        self._flush_done = threading.Event()
+        self._flush_done.set()
         self._thread: threading.Thread | None = None
         self._device_name: str = "Not started"
 
@@ -74,12 +175,22 @@ class WasapiLoopbackListener:
 
     def stop(self) -> None:
         self._stop_event.set()
+        self._flush_done.set()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
 
-    def flush_now(self) -> None:
-        """Force-emit whatever speech is currently buffered (e.g., on Ctrl+Shift+Q)."""
+    def flush_now(self) -> threading.Event:
+        """Force-emit whatever speech is currently buffered (e.g., on Ctrl+Shift+Q).
+
+        Returns an event that is set once the capture thread has handled the flush,
+        i.e. the buffered segment (if any) has already been passed to `on_segment`.
+        """
+        self._flush_done.clear()
         self._flush_event.set()
+        if self._thread is None or not self._thread.is_alive():
+            self._flush_event.clear()
+            self._flush_done.set()
+        return self._flush_done
 
     def _run_loop(self) -> None:
         try:
@@ -92,12 +203,17 @@ class WasapiLoopbackListener:
 
         with pyaudio.PyAudio() as p:
             wasapi_info = p.get_host_api_info_by_type(pyaudio.paWASAPI)
-            default_speakers = p.get_device_info_by_index(wasapi_info["defaultOutputDevice"])
-            if not default_speakers.get("isLoopbackDevice"):
-                for loopback in p.get_loopback_device_info_generator():
-                    if default_speakers["name"] in loopback["name"]:
-                        default_speakers = loopback
-                        break
+            default_output = p.get_device_info_by_index(wasapi_info["defaultOutputDevice"])
+            try:
+                default_speakers = select_loopback_device(
+                    list(p.get_loopback_device_info_generator()),
+                    str(default_output["name"]),
+                    self.speaker_device,
+                )
+            except ValueError as exc:
+                self._device_name = f"Lỗi chọn loa: {exc}"
+                self._flush_done.set()
+                return
 
             self._device_name = str(default_speakers["name"])
             channels = int(default_speakers["maxInputChannels"])
@@ -120,55 +236,36 @@ class WasapiLoopbackListener:
                 stream_callback=_callback,
             )
 
-            speech_chunks: list[np.ndarray] = []
-            speech_samples = 0
-            silence_acc = 0.0
-            in_speech = False
+            segmenter = UtteranceSegmenter(
+                rms_threshold=self.rms_threshold,
+                silence_hangover_sec=self.silence_hangover_sec,
+                min_speech_sec=self.min_speech_sec,
+                max_utterance_sec=self.max_utterance_sec,
+            )
+
+            def _manual_flush() -> None:
+                self._flush_event.clear()
+                audio = segmenter.flush()
+                if audio is not None:
+                    self._emit([audio])
+                self._flush_done.set()
 
             try:
                 while not self._stop_event.is_set():
                     try:
                         raw = frame_q.get(timeout=0.1)
                     except queue.Empty:
-                        if self._flush_event.is_set() and speech_chunks:
-                            self._emit(speech_chunks)
-                            speech_chunks.clear()
-                            speech_samples = 0
-                            silence_acc = 0.0
-                            in_speech = False
-                            self._flush_event.clear()
+                        if self._flush_event.is_set():
+                            _manual_flush()
                         continue
 
-                    chunk_16k = _resample_to_16k_mono(raw, channels, rate)
-                    chunk_dur = len(chunk_16k) / 16000.0
-                    rms = float(np.sqrt(np.mean(chunk_16k**2)))
-
-                    if rms >= self.rms_threshold:
-                        in_speech = True
-                        silence_acc = 0.0
-                        speech_chunks.append(chunk_16k)
-                        speech_samples += len(chunk_16k)
-                    elif in_speech:
-                        speech_chunks.append(chunk_16k)
-                        speech_samples += len(chunk_16k)
-                        silence_acc += chunk_dur
-
-                    total_dur = speech_samples / 16000.0
-                    should_flush = (
-                        self._flush_event.is_set()
-                        or (in_speech and silence_acc >= self.silence_hangover_sec)
-                        or (in_speech and total_dur >= self.max_utterance_sec)
-                    )
-
-                    if should_flush:
-                        self._flush_event.clear()
-                        if total_dur >= self.min_speech_sec and speech_chunks:
-                            self._emit(speech_chunks)
-                        speech_chunks.clear()
-                        speech_samples = 0
-                        silence_acc = 0.0
-                        in_speech = False
+                    audio = segmenter.feed(_resample_to_16k_mono(raw, channels, rate))
+                    if audio is not None:
+                        self._emit([audio])
+                    if self._flush_event.is_set():
+                        _manual_flush()
             finally:
+                self._flush_done.set()
                 stream.stop_stream()
                 stream.close()
 

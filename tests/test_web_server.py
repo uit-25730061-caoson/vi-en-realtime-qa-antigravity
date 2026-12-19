@@ -35,3 +35,131 @@ def test_web_app_routes_registered() -> None:
     assert "/api/slides/upload" in paths
     assert "/api/speaker/enroll" in paths
     assert "/ws" in paths
+
+
+def test_send_clears_transcript_but_dry_run_keeps_it() -> None:
+    ctrl = RealtimeQAController(auto_focus=False)
+    ctrl.simulate_question()
+    ctrl.send_to_antigravity(dry_run=True)
+    assert ctrl.current_transcript != ""
+
+    ctrl.bridge.send = lambda text, dry_run=False, answer_mode=None: ctrl.bridge.build_payload(text) and type(
+        "R", (), {"payload": "p", "dispatch_latency_ms": 0.0, "note": "ok"}
+    )()
+    sent = ctrl.send_to_antigravity()
+    assert sent["ok"] is True
+    assert ctrl.current_transcript == ""
+    assert sent["state"]["current_transcript"] == ""
+
+
+def test_hotkey_send_waits_for_last_segment_transcription() -> None:
+    """The segment flushed by the hotkey must be in the question that gets sent."""
+    import queue as _q
+    import threading
+    import time
+
+    from src.audio_loopback import AudioSegment
+
+    ctrl = RealtimeQAController(auto_focus=False)
+    sent_texts: list[str] = []
+    ctrl.bridge.send = lambda text, dry_run=False, answer_mode=None: (
+        sent_texts.append(text) or type("R", (), {"payload": text, "dispatch_latency_ms": 0.0, "note": "ok"})()
+    )
+
+    class FakeListener:
+        def flush_now(self) -> threading.Event:
+            # Emit the buffered utterance, like the real capture thread does.
+            ctrl._seg_queue.put(AudioSegment(audio_f32_16k=None, duration_sec=1.0, capture_end_ts=time.perf_counter()))
+            done = threading.Event()
+            done.set()
+            return done
+
+    def slow_process(_seg) -> None:
+        time.sleep(0.4)  # slower than the old fixed 0.15 s wait
+        ctrl.current_transcript = (ctrl.current_transcript + " câu cuối của thầy").strip()
+
+    ctrl._process_segment = slow_process
+    ctrl._listener = FakeListener()
+    ctrl.is_listening = True
+    ctrl.current_transcript = "Phần đầu câu hỏi"
+
+    def worker() -> None:
+        while True:
+            item = ctrl._seg_queue.get()
+            if item is None:
+                break
+            if isinstance(item, threading.Event):
+                item.set()
+                continue
+            ctrl._process_segment(item)
+
+    ctrl._worker_thread = threading.Thread(target=worker, daemon=True)
+    ctrl._worker_thread.start()
+    try:
+        ctrl.send_to_antigravity()
+    finally:
+        ctrl._seg_queue.put(None)
+
+    assert sent_texts == ["Phần đầu câu hỏi câu cuối của thầy"]
+
+
+def _course_folder(root: Path) -> Path:
+    course = root / "Tri tue nhan tao"
+    (course / "Lectures").mkdir(parents=True)
+    (course / "Lectures" / "week5_rag.md").write_text(
+        "# Tuần 5: RAG và BM25\nRAG kết hợp BM25 retrieval với LLM để giảm hallucination.\n", encoding="utf-8"
+    )
+    return course
+
+
+def test_load_context_folder_replaces_project_and_remembers_recent(tmp_path: Path) -> None:
+    recent = tmp_path / "recent.json"
+    ctrl = RealtimeQAController(auto_focus=False, recent_context_file=recent)
+    course = _course_folder(tmp_path)
+
+    res = ctrl.load_context_folder(str(course), background=False)
+    assert res["ok"] is True
+    state = ctrl.snapshot()
+    assert state["project"]["files"] == 1
+    assert state["context"]["dirs"] == [str(course)]
+    assert state["context"]["is_indexing"] is False
+    assert state["context"]["recent"][0]["path"] == str(course)
+    assert ctrl.bridge.project_context is ctrl.project
+    assert "BM25" in ctrl.project.hotwords
+
+    # Recent folders survive a restart.
+    again = RealtimeQAController(auto_focus=False, recent_context_file=recent)
+    assert again.recent_context_dirs == [str(course)]
+
+    ctrl.clear_context()
+    assert ctrl.project is None and ctrl.bridge.project_context is None
+    assert ctrl.snapshot()["context"]["recent"][0]["path"] == str(course)
+
+    ctrl.forget_recent(str(course))
+    assert ctrl.recent_context_dirs == []
+
+
+def test_load_context_folder_rejects_missing_path(tmp_path: Path) -> None:
+    ctrl = RealtimeQAController(auto_focus=False, recent_context_file=tmp_path / "recent.json")
+    res = ctrl.load_context_folder(str(tmp_path / "khong_co"), background=False)
+    assert res["ok"] is False
+    assert ctrl.project is None
+
+
+def test_context_load_endpoint(tmp_path: Path) -> None:
+    import time
+
+    from starlette.testclient import TestClient
+
+    ctrl = RealtimeQAController(auto_focus=False, recent_context_file=tmp_path / "recent.json")
+    course = _course_folder(tmp_path)
+    with TestClient(create_web_app(ctrl)) as client:
+        assert client.post("/api/context/load", json={"path": ""}).status_code == 400
+        assert client.post("/api/context/load", json={"path": f'"{course}"'}).json()["ok"] is True
+        for _ in range(100):
+            if not ctrl.is_indexing:
+                break
+            time.sleep(0.05)
+        state = client.get("/api/state").json()
+        assert state["project"]["files"] == 1
+        assert client.post("/api/context/clear").json()["project"] is None

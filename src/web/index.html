@@ -115,6 +115,26 @@
     .chip.fix { background: rgba(34, 197, 94, 0.15); border-color: rgba(34, 197, 94, 0.35); color: #bbf7d0; }
 
     .row-input { display: flex; gap: 8px; }
+    .sub-title { font-size: 0.76rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .folder-box {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .folder-active { font-size: 0.84rem; color: var(--text); word-break: break-all; }
+    .folder-active .path { color: var(--muted); font-size: 0.74rem; display: block; margin-top: 2px; }
+    .folder-progress { font-size: 0.76rem; color: var(--amber); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .recent-list { display: flex; flex-direction: column; gap: 4px; }
+    .recent-item {
+      display: flex; align-items: center; gap: 6px; font-size: 0.8rem; background: #0d1322;
+      border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px;
+    }
+    .recent-item.active { border-color: var(--teal); }
+    .recent-item.missing { opacity: 0.5; }
+    .recent-item button.load { flex: 1; text-align: left; background: none; border: none; color: var(--text); cursor: pointer; padding: 0; font: inherit; overflow: hidden; }
+    .recent-item button.load small { color: var(--muted); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .recent-item button.x { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 0.9rem; }
+    .recent-item button.x:hover { color: var(--red); }
+    .btn:disabled { opacity: 0.55; cursor: wait; }
     .row-input input {
       flex: 1; background: #0d1322; border: 1px solid var(--border); color: var(--text);
       border-radius: 9px; padding: 8px 11px; font-size: 0.85rem; outline: none;
@@ -205,7 +225,29 @@
         <!-- Slide Card -->
         <div class="card">
           <div class="card-header">
-            <span class="card-title">1. Ngữ cảnh Slide & Hotwords AI</span>
+            <span class="card-title">1. Ngữ cảnh môn học & Slide</span>
+            <span id="projectCount" class="pill" title="Folder môn học đang dùng">Chưa nạp folder</span>
+          </div>
+          <div class="folder-box">
+            <div class="sub-title">📁 Folder môn học</div>
+            <div id="folderActive" class="folder-active">Chưa chọn folder. Chọn folder môn học (slide, bài giảng, báo cáo đồ án) để AI trả lời sát nội dung môn.</div>
+            <div id="folderProgress" class="folder-progress" style="display:none"></div>
+            <div class="row-input">
+              <button id="pickFolderBtn" class="btn btn-primary" onclick="pickFolder()">📁 Chọn folder...</button>
+              <button id="reindexBtn" class="btn btn-ghost" onclick="reindexFolder()" title="Đọc lại folder (file mới/sửa sẽ được cập nhật)" style="display:none">↻ Index lại</button>
+              <button id="clearFolderBtn" class="btn btn-ghost" onclick="clearFolder()" style="display:none">Bỏ</button>
+            </div>
+            <div class="row-input">
+              <input id="folderPathInput" type="text" placeholder="hoặc dán đường dẫn, vd: C:\Users\...\UIT-HK5\Tri tue nhan tao" onkeydown="if(event.key==='Enter') loadFolderPath()" />
+              <button class="btn btn-ghost" onclick="loadFolderPath()">Nạp</button>
+            </div>
+            <div id="recentWrap" style="display:none">
+              <div class="sub-title" style="margin-bottom:4px">Dùng gần đây</div>
+              <div id="recentList" class="recent-list"></div>
+            </div>
+          </div>
+          <div class="sub-title" style="display:flex;justify-content:space-between;align-items:center">
+            <span>📄 Slide bài thuyết trình (tuỳ chọn)</span>
             <span id="slideCount" class="pill">0 slide</span>
           </div>
           <div class="dropzone" onclick="document.getElementById('slideInput').click()">
@@ -297,12 +339,60 @@
       // Slides
       const slides = state.slides || {};
       document.getElementById("slideCount").textContent = `${slides.chunk_count || 0} slide`;
+      const proj = state.project;
+      const ctx = state.context || { dirs: [], recent: [], is_indexing: false, progress: "" };
+      document.getElementById("projectCount").textContent = ctx.is_indexing
+        ? "Đang index..."
+        : proj
+        ? `${proj.files} file · ${proj.chunks} đoạn`
+        : "Chưa nạp folder";
+      const activeEl = document.getElementById("folderActive");
+      if (proj && ctx.dirs.length) {
+        activeEl.innerHTML = `✅ <strong>${escapeHtml(proj.root)}</strong> — ${proj.files} file, ` +
+          `${proj.project_chunks} đoạn đồ án, ${proj.course_chunks} đoạn môn học` +
+          `<span class="path">${ctx.dirs.map(escapeHtml).join("<br>")}</span>`;
+      } else if (!ctx.is_indexing) {
+        activeEl.textContent = "Chưa chọn folder. Chọn folder môn học (slide, bài giảng, báo cáo đồ án) để AI trả lời sát nội dung môn.";
+      }
+      const progEl = document.getElementById("folderProgress");
+      progEl.style.display = ctx.is_indexing ? "block" : "none";
+      progEl.textContent = ctx.is_indexing ? `⏳ ${ctx.progress || "Đang index..."}` : "";
+      progEl.title = ctx.progress || "";
+      document.getElementById("pickFolderBtn").disabled = ctx.is_indexing;
+      document.getElementById("reindexBtn").style.display = ctx.dirs.length ? "" : "none";
+      document.getElementById("reindexBtn").disabled = ctx.is_indexing;
+      document.getElementById("clearFolderBtn").style.display = ctx.dirs.length ? "" : "none";
+      const recent = ctx.recent || [];
+      document.getElementById("recentWrap").style.display = recent.length ? "block" : "none";
+      const rEl = document.getElementById("recentList");
+      rEl.innerHTML = "";
+      recent.forEach((r) => {
+        const row = document.createElement("div");
+        row.className = "recent-item" + (ctx.dirs.includes(r.path) ? " active" : "") + (r.exists ? "" : " missing");
+        const load = document.createElement("button");
+        load.className = "load";
+        load.disabled = ctx.is_indexing || !r.exists;
+        load.title = r.exists ? "Nạp folder này" : "Folder không còn tồn tại";
+        load.innerHTML = `${ctx.dirs.includes(r.path) ? "● " : ""}${escapeHtml(r.name)}<small>${escapeHtml(r.path)}</small>`;
+        load.onclick = () => loadFolder(r.path);
+        const x = document.createElement("button");
+        x.className = "x";
+        x.title = "Xoá khỏi danh sách";
+        x.textContent = "✕";
+        x.onclick = () => forgetFolder(r.path);
+        row.append(load, x);
+        rEl.appendChild(row);
+      });
       if (slides.filename) {
         document.getElementById("slideFileName").innerHTML = `✅ Đã nạp: <strong>${slides.filename}</strong> (nhấn để đổi)`;
       }
       const hwEl = document.getElementById("hotwordChips");
       hwEl.innerHTML = "";
-      (slides.hotwords || []).forEach((w) => {
+      const allTerms = [...(slides.hotwords || [])];
+      (proj && proj.hotwords ? proj.hotwords : []).forEach((w) => {
+        if (!allTerms.some((t) => t.toLowerCase() === w.toLowerCase())) allTerms.push(w);
+      });
+      allTerms.slice(0, 40).forEach((w) => {
         const c = document.createElement("span");
         c.className = "chip";
         c.textContent = w;
@@ -420,6 +510,48 @@
       } else {
         renderState(data);
       }
+    }
+
+    async function handleContextResult(data) {
+      if (data.state) renderState(data.state);
+      if (data.error) alert(data.error);
+    }
+
+    async function pickFolder() {
+      const btn = document.getElementById("pickFolderBtn");
+      btn.disabled = true;
+      btn.textContent = "Đang mở hộp chọn folder...";
+      try {
+        await handleContextResult(await postJson("/api/context/pick"));
+      } finally {
+        btn.textContent = "📁 Chọn folder...";
+        btn.disabled = !!(currentState && currentState.context && currentState.context.is_indexing);
+      }
+    }
+
+    async function loadFolder(path) {
+      await handleContextResult(await postJson("/api/context/load", { path }));
+    }
+
+    async function loadFolderPath() {
+      const input = document.getElementById("folderPathInput");
+      const path = input.value.trim();
+      if (!path) return;
+      await loadFolder(path);
+      input.value = "";
+    }
+
+    async function reindexFolder() {
+      const dirs = currentState && currentState.context ? currentState.context.dirs : [];
+      if (dirs.length) await loadFolder(dirs[0]);
+    }
+
+    async function clearFolder() {
+      renderState(await postJson("/api/context/clear"));
+    }
+
+    async function forgetFolder(path) {
+      renderState(await postJson("/api/context/forget", { path }));
     }
 
     function connectWs() {

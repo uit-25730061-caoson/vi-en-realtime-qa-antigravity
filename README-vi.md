@@ -76,6 +76,7 @@ python -m src.app --simulate
 ```powershell
 python -m src.app --slides duong_dan_toi_slide.pptx --model large-v3-turbo --compute-type int8_float16
 ```
+- Trước giờ học: mở một cuộc trò chuyện mới trong Antigravity, chọn model **Gemini Helium**, mức suy nghĩ **Low** (Carbon Medium mất 40–55 giây mỗi câu), rồi bấm **Chuẩn bị Antigravity** trên giao diện web (`--web`), để câu hỏi đầu tiên không phải chờ nạp ngữ cảnh.
 - Bấm **`Ctrl + Shift + Q`** ngay khi thầy/cô dứt câu hỏi.
 - **Lưu ý chia sẻ màn hình trên Teams:** Luôn chọn **Share Window** (chỉ chia sẻ cửa sổ PowerPoint/PDF), tuyệt đối không chọn *Share Entire Screen*.
 

@@ -217,3 +217,13 @@ def test_hotwords_small_folder_keeps_single_file_terms() -> None:
     chunks = [ContextChunk(source="notes.md", kind="course", title="LoRA", text="LoRA và RAG giảm hallucination, BM25.")]
     hot = rank_project_hotwords(chunks)
     assert {"LoRA", "RAG", "BM25"} <= set(hot)
+
+
+def test_heading_only_chunk_brings_the_section_below() -> None:
+    from src.project_context import ContextChunk, ProjectContext
+
+    pc = ProjectContext(root="r", chunks=[
+        ContextChunk("a.md", "project", "Đối chiếu INT8", "## Đối chiếu INT8"),
+        ContextChunk("a.md", "project", "Bảng", "Macro-F1 giảm 2,84 pp. " * 10),
+    ])
+    assert "2,84" in pc.search("đối chiếu INT8", top_k=1)[0].text

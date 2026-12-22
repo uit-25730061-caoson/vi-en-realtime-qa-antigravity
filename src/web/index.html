@@ -192,7 +192,7 @@
           <div class="mode-group">
             <button class="mode-btn active" data-mode="defense" onclick="setMode('defense')">
               <strong>Bảo vệ (2 tầng)</strong>
-              <span>Chốt ý 2s + Giải thích sâu + Dự phòng xoáy</span>
+              <span>Chốt ý + 3 lý do ngắn + Dự phòng xoáy</span>
             </button>
             <button class="mode-btn" data-mode="deep" onclick="setMode('deep')">
               <strong>Học thuật sâu</strong>
@@ -207,9 +207,27 @@
 
         <div class="action-row">
           <button class="btn btn-primary" onclick="sendToAntigravity(false)">⚡ Gửi sang Antigravity (Ctrl+Shift+Q)</button>
+          <button class="btn btn-ghost" onclick="primeAntigravity()" title="Bấm một lần trước giờ học, khi Antigravity đang mở một cuộc trò chuyện mới">Chuẩn bị Antigravity</button>
           <button class="btn btn-ghost" onclick="sendToAntigravity(true)">📋 Chỉ copy prompt</button>
           <button class="btn btn-teal" onclick="simulateQuestion()">🧪 Mô phỏng câu hỏi AI</button>
           <button class="btn btn-ghost" onclick="clearTranscript()">🗑 Xóa</button>
+        </div>
+
+        <div id="evidenceBox" style="display:none">
+          <div class="card-header" style="margin-bottom: 6px;">
+            <span class="card-title">Bằng chứng mở cho thầy xem</span>
+            <span id="evidenceCount" class="pill" title="">0 mục</span>
+          </div>
+          <label class="toggle-row">
+            <span>Tự mở bằng chứng khớp câu hỏi khi gửi sang Antigravity</span>
+            <input id="evidenceAuto" type="checkbox" checked onchange="setEvidenceAuto(this.checked)" />
+          </label>
+          <div id="evidenceLast" class="folder-active" style="margin:6px 0"></div>
+          <div id="evidenceChips" class="chips"></div>
+          <div class="action-row" style="margin-top:6px">
+            <select id="evidenceSelect" style="flex:1;min-width:0;background:transparent;color:inherit;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:6px"></select>
+            <button class="btn btn-ghost" onclick="openEvidence(document.getElementById('evidenceSelect').value)">Mở mục này</button>
+          </div>
         </div>
 
         <div>
@@ -335,6 +353,33 @@
       document.querySelectorAll(".mode-btn").forEach((b) => {
         b.classList.toggle("active", b.dataset.mode === state.answer_mode);
       });
+
+      // Evidence ("Mở nhanh khi thầy hỏi")
+      const ev = state.evidence || { count: 0 };
+      document.getElementById("evidenceBox").style.display = ev.count ? "" : "none";
+      if (ev.count) {
+        const pill = document.getElementById("evidenceCount");
+        pill.textContent = `${ev.count} mục`;
+        pill.title = ev.root || "";
+        document.getElementById("evidenceAuto").checked = !!ev.auto_open;
+        document.getElementById("evidenceLast").textContent = ev.last_opened
+          ? `Vừa mở: ${ev.last_opened}` : "Chưa mở bằng chứng nào.";
+        const chips = document.getElementById("evidenceChips");
+        chips.innerHTML = "";
+        (ev.suggestions || []).forEach((m) => {
+          const b = document.createElement("button");
+          b.className = "btn btn-ghost";
+          b.style.cssText = "padding:5px 9px;font-size:0.76rem;";
+          b.textContent = `${m.code} ${m.title}`;
+          b.title = `điểm khớp ${m.score}`;
+          b.onclick = () => openEvidence(m.code);
+          chips.appendChild(b);
+        });
+        const sel = document.getElementById("evidenceSelect");
+        if (sel.options.length !== (ev.items || []).length) {
+          sel.innerHTML = (ev.items || []).map((i) => `<option value="${i.code}">${i.code} ${escapeHtml(i.title)}</option>`).join("");
+        }
+      }
 
       // Slides
       const slides = state.slides || {};
@@ -467,6 +512,19 @@
       const mode = currentState ? currentState.answer_mode : "defense";
       const data = await postJson("/api/send", { question, mode, dry_run: dryRun });
       if (data.payload) document.getElementById("payloadPreview").textContent = data.payload;
+      if (data.state) renderState(data.state);
+    }
+
+    async function openEvidence(code) {
+      if (code) renderState(await postJson("/api/evidence/open", { code }));
+    }
+
+    async function setEvidenceAuto(enabled) {
+      renderState(await postJson("/api/evidence/auto", { enabled }));
+    }
+
+    async function primeAntigravity() {
+      const data = await postJson("/api/prime");
       if (data.state) renderState(data.state);
     }
 

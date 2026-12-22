@@ -21,6 +21,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from src.antigravity_bridge import AntigravityBridge
 from src.audio_loopback import AudioSegment, WasapiLoopbackListener
+from src.evidence_launcher import EvidenceCatalog, find_evidence_folder
 from src.phonetic_corrector import PhoneticAICorrector
 from src.project_context import (
     DEFAULT_CACHE_DIR,
@@ -82,6 +83,8 @@ class RealtimeQAController:
         context_dir: str | list[str] | None = None,
         context_brief: str | None = None,
         recent_context_file: str | Path | None = RECENT_CONTEXT_FILE,
+        evidence_dir: str | None = None,
+        auto_open_evidence: bool = True,
     ) -> None:
         self.model_size = model_size
         self.speaker_device = speaker_device
@@ -114,6 +117,14 @@ class RealtimeQAController:
         )
         self.speaker_bank = PanelSpeakerBank(similarity_threshold=0.80)
 
+        # "Mở nhanh khi thầy hỏi" folder: open the matching evidence item while Antigravity answers.
+        self.evidence: EvidenceCatalog | None = None
+        self.evidence_pinned = evidence_dir is not None
+        self.auto_open_evidence = auto_open_evidence
+        self.evidence_suggestions: list[dict[str, Any]] = []
+        self.last_evidence_opened: str | None = None
+        self._load_evidence(evidence_dir)
+
         self.status_text = "Sẵn sàng (nhấn 'Bắt đầu nghe Teams' hoặc thử 'Mô phỏng câu hỏi')"
         self.is_listening = False
         self.is_loading_model = False
@@ -129,6 +140,30 @@ class RealtimeQAController:
         self._worker_thread: threading.Thread | None = None
         self._clients: set[WebSocket] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
+
+    def _load_evidence(self, evidence_dir: str | None = None) -> None:
+        folder = Path(evidence_dir) if evidence_dir else find_evidence_folder(self.context_dirs)
+        if folder is None:
+            if not self.evidence_pinned:
+                self.evidence = None
+            return
+        try:
+            self.evidence = EvidenceCatalog.load(folder)
+        except Exception as exc:
+            self.evidence = None
+            self.status_text = f"Không đọc được folder bằng chứng {folder}: {exc}"
+
+    def open_evidence(self, code: str) -> dict[str, Any]:
+        if self.evidence is None:
+            self.status_text = "Chưa có folder bằng chứng (folder chứa _he_thong/mo.py)."
+        else:
+            try:
+                self.last_evidence_opened = self.evidence.open(code)
+                self.status_text = f"Đã mở bằng chứng {self.last_evidence_opened}"
+            except Exception as exc:
+                self.status_text = f"Không mở được bằng chứng {code}: {exc}"
+        self.broadcast_sync("state_update")
+        return self.snapshot()
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -166,6 +201,14 @@ class RealtimeQAController:
                     {"path": d, "name": Path(d).name or d, "exists": Path(d).is_dir()}
                     for d in self.recent_context_dirs
                 ],
+            },
+            "evidence": {
+                "root": str(self.evidence.root) if self.evidence else None,
+                "count": len(self.evidence.items) if self.evidence else 0,
+                "auto_open": self.auto_open_evidence,
+                "last_opened": self.last_evidence_opened,
+                "suggestions": self.evidence_suggestions,
+                "items": [{"code": i.code, "title": i.title} for i in self.evidence.items] if self.evidence else [],
             },
             "current_transcript": self.current_transcript,
             "last_latency": self.last_latency,
@@ -259,6 +302,8 @@ class RealtimeQAController:
                 self.context_dirs = [str(folder)]
                 self._refresh_terms()
                 self._remember_recent(self.context_dirs)
+                if not self.evidence_pinned:
+                    self._load_evidence()
                 s = project.stats()
                 self.status_text = (
                     f"Đã nạp folder '{folder.name}': {s['files']} file, {s['chunks']} đoạn, "
@@ -442,7 +487,27 @@ class RealtimeQAController:
 
         selected_mode = (mode or self.answer_mode).lower()
         self.answer_mode = selected_mode
-        res = self.bridge.send(text, dry_run=dry_run, answer_mode=selected_mode)
+        to_open = None
+        if self.evidence is not None:
+            self.evidence_suggestions = [
+                {"code": m.item.code, "title": m.item.title, "score": m.score} for m in self.evidence.match(text)
+            ]
+            best = self.evidence.best(text)
+            if best is not None and self.auto_open_evidence and not dry_run:
+                to_open = best.item
+        res = self.bridge.send(
+            text,
+            dry_run=dry_run,
+            answer_mode=selected_mode,
+            evidence_title=f"mục {to_open.code} - {to_open.title}" if to_open else None,
+        )
+        if to_open is not None:
+            # After the paste+Enter: VS Code/images taking focus earlier would break the paste.
+            try:
+                self.last_evidence_opened = self.evidence.open(to_open.code)
+                res.note = f"{res.note} | Mở bằng chứng {to_open.code}".strip(" |")
+            except Exception as exc:
+                res.note = f"{res.note} | Lỗi mở bằng chứng {to_open.code}: {exc}".strip(" |")
         if not dry_run:
             # Start the next question from an empty box instead of piling up the whole session.
             self.current_transcript = ""
@@ -460,6 +525,13 @@ class RealtimeQAController:
         self.status_text = f"Đã gửi [{selected_mode}] sang Antigravity ({res.dispatch_latency_ms} ms) — {res.note}"
         self.broadcast_sync("dispatched", {"payload": res.payload, "note": res.note})
         return {"ok": True, "payload": res.payload, "note": res.note, "state": self.snapshot()}
+
+    def prime_antigravity(self) -> dict[str, Any]:
+        """Before class: load the project and answer rules into the open Antigravity conversation."""
+        res = self.bridge.prime()
+        self.status_text = f"Chuẩn bị Antigravity: {res.note}"
+        self.broadcast_sync("state_update")
+        return {"ok": res.auto_submitted, "note": res.note, "state": self.snapshot()}
 
     def simulate_question(self) -> dict[str, Any]:
         raw = (
@@ -518,6 +590,19 @@ def create_web_app(controller: RealtimeQAController | None = None) -> Starlette:
             dry_run=bool(body.get("dry_run", False)),
         )
         return JSONResponse(res)
+
+    async def api_prime(_request: Request) -> JSONResponse:
+        return JSONResponse(await asyncio.to_thread(ctrl.prime_antigravity))
+
+    async def api_evidence_open(request: Request) -> JSONResponse:
+        body = await request.json()
+        return JSONResponse(ctrl.open_evidence(str(body.get("code", ""))))
+
+    async def api_evidence_auto(request: Request) -> JSONResponse:
+        body = await request.json()
+        ctrl.auto_open_evidence = bool(body.get("enabled", True))
+        ctrl.broadcast_sync("state_update")
+        return JSONResponse(ctrl.snapshot())
 
     async def api_mode(request: Request) -> JSONResponse:
         body = await request.json()
@@ -599,7 +684,10 @@ def create_web_app(controller: RealtimeQAController | None = None) -> Starlette:
             Route("/api/transcript/clear", api_clear_transcript, methods=["POST"]),
             Route("/api/simulate", api_simulate, methods=["POST"]),
             Route("/api/send", api_send, methods=["POST"]),
+            Route("/api/prime", api_prime, methods=["POST"]),
             Route("/api/mode", api_mode, methods=["POST"]),
+            Route("/api/evidence/open", api_evidence_open, methods=["POST"]),
+            Route("/api/evidence/auto", api_evidence_auto, methods=["POST"]),
             Route("/api/speaker/enroll", api_speaker_enroll, methods=["POST"]),
             Route("/api/speaker/clear", api_speaker_clear, methods=["POST"]),
             Route("/api/speaker/filter", api_speaker_filter, methods=["POST"]),
@@ -629,6 +717,7 @@ def run_web_ui(
     speaker_device: str | None = None,
     context_dir: str | list[str] | None = None,
     context_brief: str | None = None,
+    evidence_dir: str | None = None,
 ) -> None:
     """Start the local Web UI server and register optional global hotkey."""
     import uvicorn
@@ -643,7 +732,10 @@ def run_web_ui(
         speaker_device=speaker_device,
         context_dir=context_dir,
         context_brief=context_brief,
+        evidence_dir=evidence_dir,
     )
+    if ctrl.evidence is not None:
+        print(f"[Bằng chứng] {len(ctrl.evidence.items)} mục ở {ctrl.evidence.root}")
     if ctrl.project is not None:
         s = ctrl.project.stats()
         print(f"[Context] {s['files']} file, {s['chunks']} đoạn (đồ án {s['project_chunks']}, môn {s['course_chunks']})")
@@ -656,6 +748,8 @@ def run_web_ui(
         keyboard.add_hotkey(
             hotkey,
             lambda: threading.Thread(target=ctrl.send_to_antigravity, name="hotkey-send", daemon=True).start(),
+            # The combo must not also reach the focused app: Ctrl+Shift+Q is "Quit" in Antigravity.
+            suppress=True,
         )
     except Exception:
         pass

@@ -63,6 +63,9 @@ _TOKEN_RE = re.compile(r"[0-9a-zà-ỹđ_]+(?:[-.][0-9a-zà-ỹđ_]+)*")
 _TIMESTAMP_RE = re.compile(r"^\[(\d{1,2}:\d{2}:\d{2})\]\s*")
 
 
+HEADING_ONLY_CHARS = 120
+
+
 @dataclass
 class ContextChunk:
     """One retrievable piece of the course folder."""
@@ -155,10 +158,20 @@ class ProjectContext:
             if seen_sources[chunk.source] >= 2:  # keep variety: at most 2 chunks per file
                 continue
             seen_sources[chunk.source] += 1
-            out.append(chunk)
+            out.append(self._with_body(idx))
             if len(out) >= top_k:
                 break
         return out
+
+    def _with_body(self, idx: int) -> ContextChunk:
+        """A chunk that is only a heading says nothing by itself: add the section below it."""
+        chunk = self.chunks[idx]
+        if len(chunk.text) >= HEADING_ONLY_CHARS or idx + 1 >= len(self.chunks):
+            return chunk
+        below = self.chunks[idx + 1]
+        if below.source != chunk.source:
+            return chunk
+        return ContextChunk(chunk.source, chunk.kind, chunk.title, f"{chunk.text}\n{below.text}")
 
     def retrieve(
         self, question: str, k_project: int = 3, k_course: int = 2

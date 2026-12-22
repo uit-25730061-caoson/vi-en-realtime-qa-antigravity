@@ -68,6 +68,19 @@ class UtteranceSegmenter:
             return self._take()
         return None
 
+    def idle(self, seconds: float) -> np.ndarray | None:
+        """Count time with no audio packets as silence.
+
+        WASAPI loopback sends nothing while no app is playing sound, so without this the last
+        utterance would wait in the buffer until the next sound and get glued onto it.
+        """
+        if not self._in_speech:
+            return None
+        self._silence += seconds
+        if self._silence >= self.silence_hangover_sec:
+            return self._take()
+        return None
+
     def flush(self) -> np.ndarray | None:
         """Force out whatever is buffered (hotkey), if it is long enough to be speech."""
         return self._take()
@@ -250,6 +263,7 @@ class WasapiLoopbackListener:
                     self._emit([audio])
                 self._flush_done.set()
 
+            last_packet = time.perf_counter()
             try:
                 while not self._stop_event.is_set():
                     try:
@@ -257,7 +271,13 @@ class WasapiLoopbackListener:
                     except queue.Empty:
                         if self._flush_event.is_set():
                             _manual_flush()
+                        else:
+                            audio = segmenter.idle(time.perf_counter() - last_packet)
+                            last_packet = time.perf_counter()
+                            if audio is not None:
+                                self._emit([audio])
                         continue
+                    last_packet = time.perf_counter()
 
                     audio = segmenter.feed(_resample_to_16k_mono(raw, channels, rate))
                     if audio is not None:

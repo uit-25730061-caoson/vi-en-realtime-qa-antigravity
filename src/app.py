@@ -85,6 +85,15 @@ def parse_args() -> argparse.Namespace:
         help="Optional .md/.txt project summary always sent with the question (default: top README of the folder)",
     )
     parser.add_argument(
+        "--evidence-dir",
+        type=str,
+        default=None,
+        help=(
+            "Evidence folder holding _he_thong/mo.py (e.g. 'Mở nhanh khi thầy hỏi'); the matching item is "
+            "opened while Antigravity answers. Default: found inside --context-dir"
+        ),
+    )
+    parser.add_argument(
         "--speaker",
         type=str,
         default=None,
@@ -248,7 +257,8 @@ def run_live(args: argparse.Namespace) -> None:
             # Never block the keyboard hook thread.
             threading.Thread(target=_flush_then_send, name="hotkey-send", daemon=True).start()
 
-        keyboard.add_hotkey(args.hotkey, _on_hotkey)
+        # suppress: the combo must not also reach the focused app (Ctrl+Shift+Q quits Antigravity).
+        keyboard.add_hotkey(args.hotkey, _on_hotkey, suppress=True)
     except Exception:
         hud.set_status("Listening (install 'keyboard' for global hotkey; click button to send)")
 
@@ -313,6 +323,7 @@ def main() -> None:
             speaker_device=args.speaker,
             context_dir=args.context_dir,
             context_brief=args.context_brief,
+            evidence_dir=args.evidence_dir,
         )
     else:
         run_live(args)

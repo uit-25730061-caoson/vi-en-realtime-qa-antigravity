@@ -61,3 +61,19 @@ def test_segmenter_caps_long_utterances() -> None:
     loud = np.full(800, 0.1, dtype=np.float32)
     done = [a for a in (seg.feed(loud) for _ in range(100)) if a is not None]
     assert len(done) == 2 and all(len(a) == 32000 for a in done)
+
+
+def test_segmenter_ends_utterance_when_loopback_goes_quiet() -> None:
+    """No packets at all (nothing playing) must still end the utterance after the hangover."""
+    import numpy as np
+
+    from src.audio_loopback import UtteranceSegmenter
+
+    seg = UtteranceSegmenter()
+    loud = np.full(800, 0.1, dtype=np.float32)
+    for _ in range(20):
+        assert seg.feed(loud) is None
+    assert seg.idle(0.5) is None
+    done = seg.idle(0.5)
+    assert done is not None and len(done) == 16000
+    assert seg.idle(5.0) is None  # nothing buffered any more

@@ -43,7 +43,7 @@ def test_send_clears_transcript_but_dry_run_keeps_it() -> None:
     ctrl.send_to_antigravity(dry_run=True)
     assert ctrl.current_transcript != ""
 
-    ctrl.bridge.send = lambda text, dry_run=False, answer_mode=None: ctrl.bridge.build_payload(text) and type(
+    ctrl.bridge.send = lambda text, dry_run=False, answer_mode=None, **_kw: ctrl.bridge.build_payload(text) and type(
         "R", (), {"payload": "p", "dispatch_latency_ms": 0.0, "note": "ok"}
     )()
     sent = ctrl.send_to_antigravity()
@@ -62,7 +62,7 @@ def test_hotkey_send_waits_for_last_segment_transcription() -> None:
 
     ctrl = RealtimeQAController(auto_focus=False)
     sent_texts: list[str] = []
-    ctrl.bridge.send = lambda text, dry_run=False, answer_mode=None: (
+    ctrl.bridge.send = lambda text, dry_run=False, answer_mode=None, **_kw: (
         sent_texts.append(text) or type("R", (), {"payload": text, "dispatch_latency_ms": 0.0, "note": "ok"})()
     )
 

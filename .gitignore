@@ -16,6 +16,13 @@ env/
 logs/
 recordings/
 session_logs/
+reports/replay_*.md
+
+# Secrets & local agent config
+.env
+.env.*
+!.env.example
+.claude/
 
 # Model weights & caches
 models/

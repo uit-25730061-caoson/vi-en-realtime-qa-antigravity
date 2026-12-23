@@ -163,3 +163,49 @@ def test_context_load_endpoint(tmp_path: Path) -> None:
         state = client.get("/api/state").json()
         assert state["project"]["files"] == 1
         assert client.post("/api/context/clear").json()["project"] is None
+
+
+def test_process_segment_appends_to_session_log(tmp_path):
+    import types
+
+    import numpy as np
+
+    from src.audio_loopback import AudioSegment
+
+    ctrl = RealtimeQAController(recent_context_file=None, session_log_dir=tmp_path)
+    ctrl._stt = types.SimpleNamespace(
+        transcribe=lambda _audio: types.SimpleNamespace(text="Tập train bao nhiêu mẫu?", stt_latency_ms=1.0)
+    )
+    for _ in range(2):
+        ctrl._process_segment(AudioSegment(np.zeros(16000, dtype=np.float32), 1.0, 0.0))
+
+    logs = list(tmp_path.glob("live_*.md"))
+    assert len(logs) == 1
+    lines = logs[0].read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+    assert "bao nhiêu mẫu" in lines[0]
+
+
+def test_partial_preview_never_changes_the_question(tmp_path):
+    import types
+
+    import numpy as np
+
+    from src.audio_loopback import AudioSegment
+    from src.web_server import PartialAudio
+
+    ctrl = RealtimeQAController(recent_context_file=None, session_log_dir=tmp_path)
+    ctrl._stt = types.SimpleNamespace(transcribe=lambda _a: types.SimpleNamespace(text="Tập train", stt_latency_ms=1.0))
+    shown = []
+    ctrl._broadcast_partial = shown.append
+    audio = np.zeros(16000, dtype=np.float32)
+
+    ctrl._process_partial(PartialAudio(audio))
+    assert len(shown) == 1 and "train" in shown[0]
+    assert ctrl.current_transcript == "" and not list(tmp_path.iterdir())
+
+    # A finished utterance is waiting: previews give way and do not pile up behind it.
+    ctrl._seg_queue.put(AudioSegment(audio, 1.0, 0.0))
+    ctrl._process_partial(PartialAudio(audio))
+    ctrl._queue_partial(audio)
+    assert len(shown) == 1 and ctrl._seg_queue.qsize() == 1

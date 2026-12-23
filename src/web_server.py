@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
@@ -37,6 +38,14 @@ from src.stt_engine import LocalWhisperEngine
 WEB_DIR = Path(__file__).resolve().parent / "web"
 RECENT_CONTEXT_FILE = DEFAULT_CACHE_DIR.parent / "recent_context_dirs.json"
 MAX_RECENT_CONTEXT = 8
+SESSION_LOG_DIR = Path(__file__).resolve().parent.parent / "session_logs"  # gitignored
+
+
+@dataclass
+class PartialAudio:
+    """Audio of an utterance that is still being spoken; only used for the live preview line."""
+
+    audio_f32_16k: np.ndarray
 
 
 def pick_folder_dialog(initial_dir: str | None = None) -> str | None:
@@ -85,7 +94,9 @@ class RealtimeQAController:
         recent_context_file: str | Path | None = RECENT_CONTEXT_FILE,
         evidence_dir: str | None = None,
         auto_open_evidence: bool = True,
+        session_log_dir: str | Path | None = None,
     ) -> None:
+        self.session_log_dir = Path(session_log_dir) if session_log_dir else None
         self.model_size = model_size
         self.speaker_device = speaker_device
         self.compute_type = compute_type
@@ -136,7 +147,7 @@ class RealtimeQAController:
         self._stt: LocalWhisperEngine | None = None
         self._listener: WasapiLoopbackListener | None = None
         # Audio segments, threading.Event barriers (see _drain_pending_segments), or None to stop.
-        self._seg_queue: queue.Queue[AudioSegment | threading.Event | None] = queue.Queue()
+        self._seg_queue: queue.Queue[AudioSegment | PartialAudio | threading.Event | None] = queue.Queue()
         self._worker_thread: threading.Thread | None = None
         self._clients: set[WebSocket] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -371,6 +382,7 @@ class RealtimeQAController:
                 self._listener = WasapiLoopbackListener(
                     on_segment=lambda seg: self._seg_queue.put(seg),
                     speaker_device=self.speaker_device,
+                    on_partial=self._queue_partial,
                 )
                 self._listener.start()
                 time.sleep(0.25)
@@ -388,7 +400,11 @@ class RealtimeQAController:
                     if isinstance(seg, threading.Event):
                         seg.set()
                         continue
+                    if isinstance(seg, PartialAudio):
+                        self._process_partial(seg)
+                        continue
                     self._process_segment(seg)
+                    self._broadcast_partial("")
             except Exception as exc:
                 self.is_loading_model = False
                 self.is_listening = False
@@ -407,8 +423,45 @@ class RealtimeQAController:
             self._listener = None
         self._seg_queue.put(None)
         self.status_text = "Đã dừng nghe Teams"
+        self._broadcast_partial("")
         self.broadcast_sync("state_update")
         return self.snapshot()
+
+    def _log_line(self, speaker: str, text: str) -> None:
+        """Append one utterance to today's local transcript, readable while the class is running."""
+        if self.session_log_dir is None:
+            return
+        try:
+            self.session_log_dir.mkdir(parents=True, exist_ok=True)
+            path = self.session_log_dir / f"live_{time.strftime('%Y%m%d')}.md"
+            with path.open("a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%H:%M:%S')} [{speaker}] {text}\n")
+        except OSError as exc:
+            print(f"[Log] Không ghi được transcript: {exc}")
+
+    def _queue_partial(self, audio: np.ndarray) -> None:
+        """Previews are optional: skip one whenever the STT worker already has work waiting."""
+        if self._seg_queue.empty():
+            self._seg_queue.put(PartialAudio(audio))
+
+    def _process_partial(self, part: PartialAudio) -> None:
+        """Show what has been heard so far; never touches the transcript, the log or the history."""
+        if self._stt is None or not self._seg_queue.empty():
+            return  # a finished utterance or a send is waiting: do that first
+        if self.panel_filter_enabled:
+            spk = self.speaker_bank.identify(part.audio_f32_16k)
+            if spk.panel_size > 0 and not spk.matched:
+                return
+        text = self._stt.transcribe(part.audio_f32_16k).text
+        if text:
+            self._broadcast_partial(self.corrector.correct(text).corrected_text)
+
+    def _broadcast_partial(self, text: str) -> None:
+        # No full state here: it would rebuild the whole page (open dropdowns included) every second.
+        if self._loop is None or not self._clients:
+            return
+        msg = json.dumps({"type": "partial", "text": text}, ensure_ascii=False)
+        asyncio.run_coroutine_threadsafe(self._broadcast_raw(msg), self._loop)
 
     def _process_segment(self, seg: AudioSegment) -> None:
         if self._stt is None:
@@ -427,6 +480,7 @@ class RealtimeQAController:
 
         corr = self.corrector.correct(stt_res.text)
         total_ms = round((time.perf_counter() - seg.capture_end_ts) * 1000.0, 1)
+        self._log_line(spk.label if spk.panel_size > 0 else "?", corr.corrected_text)
         prefix = f"[{spk.label}] " if spk.panel_size > 0 else ""
         addition = prefix + corr.corrected_text
         self.current_transcript = (
@@ -584,7 +638,9 @@ def create_web_app(controller: RealtimeQAController | None = None) -> Starlette:
 
     async def api_send(request: Request) -> JSONResponse:
         body = await request.json()
-        res = ctrl.send_to_antigravity(
+        # In a thread: sending may wait for the last sentence's STT and must not freeze the page.
+        res = await asyncio.to_thread(
+            ctrl.send_to_antigravity,
             question=body.get("question"),
             mode=body.get("mode"),
             dry_run=bool(body.get("dry_run", False)),
@@ -733,6 +789,7 @@ def run_web_ui(
         context_dir=context_dir,
         context_brief=context_brief,
         evidence_dir=evidence_dir,
+        session_log_dir=SESSION_LOG_DIR,
     )
     if ctrl.evidence is not None:
         print(f"[Bằng chứng] {len(ctrl.evidence.items)} mục ở {ctrl.evidence.root}")

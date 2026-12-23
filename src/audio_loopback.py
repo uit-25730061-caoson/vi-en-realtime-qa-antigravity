@@ -32,7 +32,13 @@ class UtteranceSegmenter:
         silence_hangover_sec: float = 0.85,
         min_speech_sec: float = 0.6,
         max_utterance_sec: float = 18.0,
+        partial_interval_sec: float = 1.0,
+        partial_pause_sec: float = 0.3,
     ) -> None:
+        self.partial_interval_sec = partial_interval_sec
+        self.partial_pause_sec = partial_pause_sec
+        self._partial_samples = 0  # buffer length at the last preview
+        self._pause_previewed = False
         self.rms_threshold = rms_threshold
         self.silence_hangover_sec = silence_hangover_sec
         self.min_speech_sec = min_speech_sec
@@ -50,7 +56,26 @@ class UtteranceSegmenter:
         self._samples = 0
         self._silence = 0.0
         self._in_speech = False
+        self._partial_samples = 0
+        self._pause_previewed = False
         return audio
+
+    def poll_partial(self) -> np.ndarray | None:
+        """Return the unfinished utterance when a live preview is due, without consuming it.
+
+        Due every `partial_interval_sec` while someone talks, and once at the start of each pause so
+        the last words show before the full silence hangover has passed.
+        """
+        if not self._in_speech or self._samples / 16000.0 < self.min_speech_sec:
+            return None
+        if self._silence >= self.partial_pause_sec:
+            if self._pause_previewed:
+                return None
+            self._pause_previewed = True
+        elif self._silence > 0 or (self._samples - self._partial_samples) / 16000.0 < self.partial_interval_sec:
+            return None
+        self._partial_samples = self._samples
+        return np.concatenate(self._chunks, axis=0)
 
     def feed(self, chunk_16k: np.ndarray) -> np.ndarray | None:
         """Add one chunk; return a finished utterance when silence or the length cap ends it."""
@@ -58,6 +83,7 @@ class UtteranceSegmenter:
         if rms >= self.rms_threshold:
             self._in_speech = True
             self._silence = 0.0
+            self._pause_previewed = False
         elif self._in_speech:
             self._silence += len(chunk_16k) / 16000.0
         else:
@@ -160,8 +186,10 @@ class WasapiLoopbackListener:
         min_speech_sec: float = 0.6,
         max_utterance_sec: float = 18.0,
         speaker_device: str | None = None,
+        on_partial: Callable[[np.ndarray], None] | None = None,
     ) -> None:
         self.on_segment = on_segment
+        self.on_partial = on_partial
         self.speaker_device = speaker_device
         self.rms_threshold = rms_threshold
         self.silence_hangover_sec = silence_hangover_sec
@@ -263,6 +291,12 @@ class WasapiLoopbackListener:
                     self._emit([audio])
                 self._flush_done.set()
 
+            def _preview() -> None:
+                if self.on_partial is not None:
+                    partial = segmenter.poll_partial()
+                    if partial is not None:
+                        self.on_partial(partial)
+
             last_packet = time.perf_counter()
             try:
                 while not self._stop_event.is_set():
@@ -276,12 +310,16 @@ class WasapiLoopbackListener:
                             last_packet = time.perf_counter()
                             if audio is not None:
                                 self._emit([audio])
+                            else:
+                                _preview()
                         continue
                     last_packet = time.perf_counter()
 
                     audio = segmenter.feed(_resample_to_16k_mono(raw, channels, rate))
                     if audio is not None:
                         self._emit([audio])
+                    else:
+                        _preview()
                     if self._flush_event.is_set():
                         _manual_flush()
             finally:

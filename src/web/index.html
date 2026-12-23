@@ -84,6 +84,11 @@
       background: #0d1322; color: #f8fafc; border: 1px solid var(--border); border-radius: 10px;
       padding: 14px; font-size: 1.08rem; line-height: 1.55; outline: none;
     }
+    #livePartial {
+      min-height: 3.1em; padding: 8px 12px; border-left: 3px solid var(--accent); border-radius: 6px;
+      background: #0d1322; color: #93c5fd; font-size: 1.02rem; line-height: 1.5;
+    }
+    #livePartial:empty::before { content: "Đang chờ tiếng nói..."; color: var(--muted); }
     textarea#transcript:focus { border-color: var(--accent); }
 
     .mode-group { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -186,6 +191,7 @@
         </div>
 
         <textarea id="transcript" placeholder="Câu hỏi của thầy/cô sau khi chuẩn hóa thuật ngữ AI sẽ tự động hiện tại đây (anh có thể sửa nhanh nếu cần)..."></textarea>
+        <div id="livePartial" title="Chữ đang nghe, hiện ngay khi thầy đang nói"></div>
 
         <div>
           <div class="card-title" style="margin-bottom: 8px;">Chế độ trả lời trên Antigravity</div>
@@ -337,8 +343,12 @@
         `STT: ${lat.stt_ms ?? "--"} ms | Fix: ${lat.fix_ms ?? "--"} ms | Spk: ${lat.speaker ?? "--"}`;
 
       const tx = document.getElementById("transcript");
-      if (document.activeElement !== tx) {
-        tx.value = state.current_transcript || "";
+      const text = state.current_transcript || "";
+      if (!transcriptEdited && tx.value !== text) {
+        // Follow the newest sentence, unless the user scrolled up to reread.
+        const atBottom = tx.scrollHeight - tx.scrollTop - tx.clientHeight < 40;
+        tx.value = text;
+        if (atBottom) tx.scrollTop = tx.scrollHeight;
       }
 
       const repEl = document.getElementById("replacementChips");
@@ -507,11 +517,20 @@
       renderState(await postJson("/api/mode", { mode }));
     }
 
+    // Text the user typed or corrected must not be overwritten by new speech.
+    let transcriptEdited = false;
+    document.getElementById("transcript").addEventListener("input", () => { transcriptEdited = true; });
+    document.getElementById("transcript").addEventListener("blur", (e) => {
+      if (!e.target.value.trim()) transcriptEdited = false;
+    });
+
     async function sendToAntigravity(dryRun) {
-      const question = document.getElementById("transcript").value.trim();
+      // Unedited: let the server send its own transcript, including the sentence still being spoken.
+      const question = transcriptEdited ? document.getElementById("transcript").value.trim() : null;
       const mode = currentState ? currentState.answer_mode : "defense";
       const data = await postJson("/api/send", { question, mode, dry_run: dryRun });
       if (data.payload) document.getElementById("payloadPreview").textContent = data.payload;
+      if (data.ok && !dryRun) transcriptEdited = false;
       if (data.state) renderState(data.state);
     }
 
@@ -530,6 +549,7 @@
 
     async function resendQuestion(question, mode) {
       document.getElementById("transcript").value = question;
+      transcriptEdited = true;
       await sendToAntigravity(false);
     }
 
@@ -539,6 +559,7 @@
 
     async function clearTranscript() {
       document.getElementById("transcript").value = "";
+      transcriptEdited = false;
       renderState(await postJson("/api/transcript/clear"));
     }
 
@@ -617,6 +638,7 @@
       const ws = new WebSocket(`${proto}://${location.host}/ws`);
       ws.onmessage = (evt) => {
         const msg = JSON.parse(evt.data);
+        if (msg.type === "partial") document.getElementById("livePartial").textContent = msg.text;
         if (msg.state) renderState(msg.state);
       };
       ws.onclose = () => setTimeout(connectWs, 1500);

@@ -77,3 +77,23 @@ def test_segmenter_ends_utterance_when_loopback_goes_quiet() -> None:
     done = seg.idle(0.5)
     assert done is not None and len(done) == 16000
     assert seg.idle(5.0) is None  # nothing buffered any more
+
+
+def test_segmenter_previews_while_speaking_and_at_pause() -> None:
+    import numpy as np
+
+    from src.audio_loopback import UtteranceSegmenter
+
+    seg = UtteranceSegmenter()
+    loud = np.full(800, 0.1, dtype=np.float32)
+    quiet = np.zeros(800, dtype=np.float32)
+    previews, finals = [], []
+    for i, chunk in enumerate([loud] * 50 + [quiet] * 20):  # 2.5 s speech, 1 s silence
+        done = seg.feed(chunk)
+        if done is not None:
+            finals.append(i)
+        elif seg.poll_partial() is not None:
+            previews.append(round((i + 1) * 0.05, 2))
+    assert len(previews) == 3 and previews[:2] == [1.0, 2.0]
+    assert 2.75 <= previews[2] <= 2.9  # about 0.3 s after the last word
+    assert len(finals) == 1  # previews do not consume the utterance
